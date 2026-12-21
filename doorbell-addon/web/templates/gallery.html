@@ -242,10 +242,8 @@ async function loadMoreEvents() {
 }
 
 function createEventCard(event) {
-    const date = new Date(event.timestamp);
-    const pad = n => String(n).padStart(2, '0');
-    const dateStr = pad(date.getMonth() + 1) + '/' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
-    const localDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const dateStr = formatLocalTimestamp(event.timestamp);
+    const localDate = formatLocalDate(event.timestamp);
     const comment = event.ai_message || '';
     const commentHtml = comment ? `<p style="font-size:11px;color:var(--text-2);font-style:italic;margin-bottom:8px">"${comment}"</p>` : '';
     const safeComment = comment.replace(/'/g, "\\'");

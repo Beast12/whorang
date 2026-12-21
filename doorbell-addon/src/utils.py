@@ -123,6 +123,17 @@ class HomeAssistantAPI:
         if response:
             logger.info("Event fired", event_type=event_type)
 
+    async def get_time_zone(self) -> Optional[str]:
+        """Return the timezone configured in Home Assistant."""
+        response = await self._get("/config")
+        if not response:
+            return None
+        try:
+            tz = response.json().get("time_zone")
+        except ValueError:
+            return None
+        return tz if isinstance(tz, str) and tz else None
+
     async def get_weather_data(self, entity_id: str) -> Optional[Dict[str, Any]]:
         """Get weather data from Home Assistant entity."""
         if not entity_id:

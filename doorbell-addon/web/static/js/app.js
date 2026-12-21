@@ -370,13 +370,32 @@ function formatDate(dateString) {
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
 }
 
-// Format ISO timestamp as MM/DD HH:MM in the viewer's local timezone
+// Format timestamps using the Home Assistant timezone when configured,
+// falling back to the viewer's browser timezone.
+function getZonedParts(date) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: window.WHORANG_TIMEZONE || undefined,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(date);
+    const out = {};
+    parts.forEach(p => { out[p.type] = p.value; });
+    if (out.hour === '24') out.hour = '00';
+    return out;
+}
+
 function formatLocalTimestamp(value) {
     const date = new Date(value);
     if (isNaN(date.getTime())) return value || '';
-    const pad = n => String(n).padStart(2, '0');
-    return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ` +
-           `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const p = getZonedParts(date);
+    return `${p.month}/${p.day} ${p.hour}:${p.minute}`;
+}
+
+function formatLocalDate(value) {
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return String(value || '').split('T')[0];
+    const p = getZonedParts(date);
+    return `${p.year}-${p.month}-${p.day}`;
 }
 
 function applyLocalTimestamps(root = document) {
@@ -385,14 +404,7 @@ function applyLocalTimestamps(root = document) {
         if (!ts) return;
         el.textContent = formatLocalTimestamp(ts);
         const item = el.closest('.event-item');
-        if (item) {
-            const date = new Date(ts);
-            if (!isNaN(date.getTime())) {
-                const pad = n => String(n).padStart(2, '0');
-                item.dataset.date =
-                    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-            }
-        }
+        if (item) item.dataset.date = formatLocalDate(ts);
     });
 }
 
@@ -467,6 +479,7 @@ window.validateForm = validateForm;
 window.setLoadingState = setLoadingState;
 window.formatDate = formatDate;
 window.formatLocalTimestamp = formatLocalTimestamp;
+window.formatLocalDate = formatLocalDate;
 window.applyLocalTimestamps = applyLocalTimestamps;
 window.formatConfidence = formatConfidence;
 window.copyToClipboard = copyToClipboard;

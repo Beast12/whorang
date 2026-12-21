@@ -92,6 +92,27 @@ async def test_last_visitor_confidence_sensor(integration):
 
 
 @pytest.mark.asyncio
+async def test_initialize_uses_ha_configured_timezone(integration):
+    integration.ha_api.get_time_zone = AsyncMock(return_value="Europe/Brussels")
+    integration.register_entities = AsyncMock()
+    integration.update_sensors = AsyncMock()
+    from src.ha_integration import settings
+    with patch.object(settings, 'time_zone', None):
+        await integration.initialize()
+        assert settings.time_zone == "Europe/Brussels"
+
+
+@pytest.mark.asyncio
+async def test_get_time_zone_from_ha_config():
+    from src.utils import HomeAssistantAPI
+    api = HomeAssistantAPI()
+    response = MagicMock()
+    response.json.return_value = {"time_zone": "Europe/Brussels"}
+    with patch.object(api, '_get', new=AsyncMock(return_value=response)):
+        assert await api.get_time_zone() == "Europe/Brussels"
+
+
+@pytest.mark.asyncio
 async def test_no_last_event_reports_unknown(integration):
     mock_db = MagicMock()
     mock_db.get_last_event.return_value = None

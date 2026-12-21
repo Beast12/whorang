@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.179] - 2026-12-21
+
+### Changed
+- **Web UI timestamps follow Home Assistant's timezone** — the add-on reads the timezone configured in Home Assistant (`/api/config`) and uses it for dashboard, gallery, image modal, and face-crop timestamps, so every device shows the same local time as Home Assistant. Falls back to the browser timezone when unavailable.
+
 ## [1.0.178] - 2026-12-21
 
 ### Fixed

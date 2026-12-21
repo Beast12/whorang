@@ -55,6 +55,9 @@ class HomeAssistantIntegration:
     async def initialize(self):
         """Initialize Home Assistant integration."""
         try:
+            tz = await self.ha_api.get_time_zone()
+            if tz:
+                settings.time_zone = tz
             await self.register_entities()
             await self.update_sensors()
             logger.info("Home Assistant integration initialized successfully")
