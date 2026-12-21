@@ -452,6 +452,8 @@ async def delete_events(event_ids: str = Form(...)):
             "deleted_count": deleted_count,
         }
 
+    except HTTPException:
+        raise
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid event ID format")
     except Exception as e:
@@ -593,6 +595,8 @@ async def update_settings(request: Request):
 
         return {"success": True, "message": "Settings updated successfully"}
 
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         logger.error("Error updating settings", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
@@ -1302,7 +1306,7 @@ async def batch_face_crops(request: Request):
 
     has_person_id = "person_id" in data
     raw_name = data.get("name")
-    name = str(raw_name).strip() if raw_name is not None else ""
+    name = raw_name.strip() if isinstance(raw_name, str) else ""
     has_name = bool(name)
     if has_person_id == has_name:
         raise HTTPException(
@@ -1318,6 +1322,8 @@ async def batch_face_crops(request: Request):
             person_id = int(data["person_id"])
         except (TypeError, ValueError):
             raise HTTPException(status_code=422, detail="person_id must be an integer")
+        if not db.get_person(person_id):
+            raise HTTPException(status_code=404, detail="Person not found")
 
     embedding_ids = []
     errors = []
@@ -1367,7 +1373,9 @@ async def assign_face_crop(crop_id: int, request: Request):
         raise HTTPException(status_code=503, detail="Face recognition is not enabled")
     data = await request.json()
     has_person_id = "person_id" in data
-    has_name = bool("name" in data and data["name"])
+    raw_name = data.get("name")
+    name = raw_name.strip() if isinstance(raw_name, str) else ""
+    has_name = bool(name)
     if has_person_id == has_name:  # both or neither
         raise HTTPException(
             status_code=422,
@@ -1379,10 +1387,15 @@ async def assign_face_crop(crop_id: int, request: Request):
 
     created_person_id = None
     if has_name:
-        created_person_id = db.add_person(data["name"].strip())
+        created_person_id = db.add_person(name)
         person_id = created_person_id
     else:
-        person_id = int(data["person_id"])
+        try:
+            person_id = int(data["person_id"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="person_id must be an integer")
+        if not db.get_person(person_id):
+            raise HTTPException(status_code=404, detail="Person not found")
 
     try:
         emb_id = await _add_crop_embedding_to_person(crop, person_id)
@@ -1390,8 +1403,8 @@ async def assign_face_crop(crop_id: int, request: Request):
         face_recognition_service.refresh_embeddings_cache()
 
         person = db.get_person(person_id)
-        name = data.get("name") or (person["name"] if person else "Unknown")
-        return {"person_id": person_id, "embedding_id": emb_id, "name": name}
+        resolved_name = name or (person["name"] if person else "Unknown")
+        return {"person_id": person_id, "embedding_id": emb_id, "name": resolved_name}
 
     except HTTPException:
         _discard_created_person(created_person_id)
@@ -1453,6 +1466,8 @@ async def update_face_recognition_settings(request: Request):
             asyncio.create_task(face_recognition_service.initialize())
 
         return {"success": True, "message": "Face recognition settings updated"}
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         logger.error("Error updating face recognition settings", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))

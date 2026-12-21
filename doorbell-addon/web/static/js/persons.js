@@ -109,10 +109,6 @@ document.addEventListener('DOMContentLoaded', function () {
         fetch('api/persons/' + personId, { method: 'DELETE' })
             .then(function (r) {
                 if (r.ok) {
-                    var card = document.getElementById('person-card-' + personId);
-                    if (card) card.closest('.col-sm-6, .col-md-4, [id^=person-card-]')
-                        ? card.closest('[id^=person-card-]').parentElement.remove()
-                        : card.remove();
                     location.reload();
                 } else {
                     r.json().then(function (d) { alert('Error: ' + (d.detail || 'Unknown')); });

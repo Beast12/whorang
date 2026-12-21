@@ -429,3 +429,24 @@ def test_dismiss_face_crops_bulk(tmp_path):
     assert mgr.dismiss_face_crops([c1, c2, 999]) == 2
     assert mgr.get_face_crop_count(dismissed=False) == 0
     assert mgr.get_face_crop_count(dismissed=True) == 2
+
+
+def test_orphaned_face_crops_ignored_and_cleaned_on_init(tmp_path):
+    mgr = make_db(tmp_path)
+    event = mgr.add_doorbell_event(image_path="/img/test.jpg")
+    crop_img = tmp_path / "orphan.jpg"
+    crop_img.write_bytes(b"crop")
+    mgr.add_face_crop(event.id, str(crop_img))
+    # Simulate a legacy orphan: delete event without FK cascade.
+    with sqlite3.connect(mgr.db_path) as conn:
+        conn.execute("DELETE FROM doorbell_events WHERE id = ?", (event.id,))
+        conn.commit()
+
+    assert mgr.get_face_crop_count(dismissed=False) == 0
+    assert mgr.get_face_crops(dismissed=False) == []
+
+    mgr2 = make_db(tmp_path)
+    with sqlite3.connect(mgr2.db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM face_crops").fetchone()[0]
+    assert count == 0
+    assert not crop_img.exists()

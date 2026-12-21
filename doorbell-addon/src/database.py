@@ -147,6 +147,23 @@ class DatabaseManager:
             if "embedding" in existing_cols:
                 self._migrate_remove_embedding_column(conn)
 
+            # Remove face crops left behind by events deleted before FK
+            # cascades were enabled (they made the inbox count disagree).
+            orphan_crop_paths = [
+                row[0] for row in conn.execute(
+                    "SELECT fc.image_path FROM face_crops fc "
+                    "WHERE NOT EXISTS ("
+                    "SELECT 1 FROM doorbell_events de WHERE de.id = fc.event_id)"
+                ).fetchall()
+            ]
+            conn.execute(
+                "DELETE FROM face_crops WHERE NOT EXISTS "
+                "(SELECT 1 FROM doorbell_events de WHERE de.id = face_crops.event_id)"
+            )
+            conn.commit()
+
+        _delete_image_files(orphan_crop_paths)
+
     def _connect(self) -> sqlite3.Connection:
         """Open a connection with foreign-key cascades enabled."""
         conn = sqlite3.connect(self.db_path)
@@ -432,7 +449,9 @@ class DatabaseManager:
         """Return count of face crops matching dismissed flag."""
         with self._connect() as conn:
             return conn.execute(
-                "SELECT COUNT(*) FROM face_crops WHERE dismissed = ?",
+                "SELECT COUNT(*) FROM face_crops fc "
+                "JOIN doorbell_events de ON fc.event_id = de.id "
+                "WHERE fc.dismissed = ?",
                 (1 if dismissed else 0,),
             ).fetchone()[0]
 

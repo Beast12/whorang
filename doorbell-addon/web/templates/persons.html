@@ -69,7 +69,7 @@
             <!-- Sample strip (populated by JS) -->
             <div id="sample-strip-{{ person.id }}" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px"></div>
             {% if settings.face_recognition_enabled %}
-            <div style="font-size:10px;color:#fb923c" id="accuracy-hint-{{ person.id }}" style="display:none">
+            <div id="accuracy-hint-{{ person.id }}" style="font-size:10px;color:#fb923c;display:none">
                 ⚠ More samples improve accuracy
             </div>
             {% endif %}

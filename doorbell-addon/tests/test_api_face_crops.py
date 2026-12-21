@@ -289,3 +289,31 @@ def test_batch_assign_requires_exactly_one_target(client):
         json={"action": "assign", "crop_ids": [1], "person_id": 2, "name": "Alice"},
     )
     assert resp.status_code == 422
+
+
+def test_assign_rejects_whitespace_name(client):
+    resp = client.post("/api/face-crops/1/assign", json={"name": "   "})
+    assert resp.status_code == 422
+    client._mock_db.add_person.assert_not_called()
+
+
+def test_assign_unknown_person_returns_404(client):
+    client._mock_db.get_face_crop.return_value = {
+        "id": 1, "event_id": 5, "image_path": "/tmp/1.jpg",
+        "dismissed": 0, "created_at": "2026-01-01",
+        "event_timestamp": "2026-01-01",
+    }
+    client._mock_db.get_person.return_value = None
+    resp = client.post(
+        "/api/face-crops/1/assign", json={"person_id": 99},
+    )
+    assert resp.status_code == 404
+
+
+def test_batch_assign_unknown_person_returns_404(client):
+    client._mock_db.get_person.return_value = None
+    resp = client.post(
+        "/api/face-crops/batch",
+        json={"action": "assign", "crop_ids": [1], "person_id": 99},
+    )
+    assert resp.status_code == 404

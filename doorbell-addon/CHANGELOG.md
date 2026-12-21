@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.176] - 2026-12-21
+
+### Fixed
+- **Unrecognised face count** — the nav/tab badge counted orphaned face-crop rows left behind by events deleted before foreign-key cascades were enabled, showing a non-zero count while the tab was empty. Orphaned crops are now ignored by the count, cleaned up on startup, and their files removed.
+- **Face-crop assign validation** — single and batch assign now rejects blank names and unknown `person_id` values with 422/404 instead of creating empty persons or returning 500.
+- **Settings and event deletion errors** — invalid settings values and empty event-delete requests now return 422/400 instead of 500.
+- **Persons page** — the "more samples improve accuracy" hint is now hidden until a person has one sample, and deleting a person no longer corrupts the grid before reload.
+
 ## [1.0.175] - 2026-12-21
 
 ### Added
