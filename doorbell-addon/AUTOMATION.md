@@ -1,243 +1,150 @@
-# Advanced Automation Examples
+# Automation Examples
 
-This document provides complete automation examples for integrating the WhoRang Doorbell add-on with Home Assistant.
+> **Most users do not need this page.** Open **Settings → Doorbell Trigger**, select your doorbell sensor or event entity, enable **Automatic trigger**, and click **Save Trigger**. WhoRang then handles capture, AI, face recognition, weather, notifications, sensors, and events automatically — no YAML or automation required.
 
-> **Most users don't need any of this.** Open **Settings → Doorbell Trigger**, select your doorbell sensor or `event` entity, and enable **Automatic trigger** — WhoRang will handle the ring capture, AI description, notifications, and sensors automatically. The examples below are for custom automations that want extra actions or want to pass their own AI description/snapshot.
+The examples below are for custom setups: press-time snapshots, extra notifications, or reacting to WhoRang's `doorbell_ring` event.
 
-## Complete Automation with AI Descriptions
+---
 
-This automation includes:
-- Camera snapshot capture
-- Doorbell sound playback
-- AI-generated descriptions (requires LLM Vision integration)
-- Mobile notifications with action buttons
-- TTS announcements
-- Display integration
-- Face recognition processing
+## 1. Ring with a press-time snapshot (less delay)
+
+By default WhoRang captures the camera when it receives the ring, about 0.5–2 seconds after the button press. To capture the exact moment instead, take an `camera.snapshot` in Home Assistant and pass the file to WhoRang as `image_path`.
+
+Add the `rest_command` to `configuration.yaml` (replace `<addon-hostname>` with e.g. `a48cb117-whorang`), restart Home Assistant, then create the automation. You can also generate this YAML from **Settings → Doorbell Trigger → Manual automation (advanced)**.
 
 ```yaml
-alias: Smart Doorbell Notification with AI (Example)
-description: >-
-  Example automation: Send notification with AI-generated message and show live 
-  feed when doorbell is pressed. Replace all placeholder entities with your own devices.
+# configuration.yaml
+rest_command:
+  doorbell_ring:
+    url: "http://<addon-hostname>:8099/api/doorbell/ring"
+    method: POST
+    content_type: "application/x-www-form-urlencoded"
+    payload: "image_path={{ image_path | default('') }}"
+```
+
+```yaml
+# Automation
+alias: Doorbell ring with press-time snapshot
 triggers:
-  - entity_id: binary_sensor.your_doorbell_button  # Replace with your doorbell button sensor
+  - trigger: state
+    entity_id: binary_sensor.your_doorbell_sensor
     from: "off"
     to: "on"
-    trigger: state
+variables:
+  snapshot_path: "/config/www/whorang_last_press.jpg"
 actions:
-  # Take a snapshot from the doorbell camera
-  - target:
-      entity_id: camera.your_doorbell_camera  # Replace with your doorbell camera entity
+  - action: camera.snapshot
+    target:
+      entity_id: camera.your_doorbell_camera
     data:
       filename: "{{ snapshot_path }}"
-    action: camera.snapshot
-  
-  # Optional: Play doorbell sound on media players
-  - target:
-      entity_id:
-        - media_player.living_room_speaker  # Replace with your media player entities
-        - media_player.kitchen_speaker
+  - action: rest_command.doorbell_ring
     data:
-      media:
-        media_content_id: /local/sounds/doorbell.mp3  # Path to your doorbell sound file
-        media_content_type: music
-        metadata: {}
-    action: media_player.play_media
-    enabled: true
-  
-  # Analyze the snapshot with AI to generate description
-  - data:
-      remember: false
-      use_memory: false
-      include_filename: false
-      target_width: 1280
-      max_tokens: 100
-      temperature: 0.2
-      generate_title: true
-      expose_images: true
-      provider: YOUR_PROVIDER_ID  # Replace with your LLM Vision provider ID
-      message: >-
-        You are my sarcastic funny security guard. Describe what you see. Don't
-        mention trees, bushes, grass, landscape, driveway, light fixtures, yard,
-        brick, wall, garden. Don't mention the time and date. Be precise and
-        short in one funny one liner of max 10 words. Only describe the person,
-        vehicle or the animal.
-      image_file: "{{ snapshot_path }}"
-      model: gpt-4o-mini  # Or your preferred vision model
-    response_variable: ai_description
-    action: llmvision.image_analyzer
-  
-  # Send notifications and display video in parallel
-  - parallel:
-      # Notification to first mobile device
-      - action: notify.mobile_app_your_phone  # Replace with your mobile app notify service
-        data:
-          message: "{{ ai_description.response_text }}"
-          title: "{{ ai_description.title }}"
-          data:
-            image: /local/doorbell_snapshot_{{ timestamp }}.jpg
-            ttl: 0
-            priority: high
-            clickAction: "{{ snapshot_url }}"
-            actions:
-              - action: VIEW_PHOTO
-                title: 📷 Photo
-                uri: "{{ snapshot_url }}"
-              - action: OPEN_CAMERA
-                title: 📹 Live
-                uri: /dashboard-home/cameras  # Replace with your camera dashboard path
-              - action: DISMISS
-                title: ❌ Dismiss
-      
-      # Notification to second mobile device (optional)
-      - action: notify.mobile_app_second_phone  # Replace or remove if not needed
-        data:
-          message: "{{ ai_description.response_text }}"
-          title: "{{ ai_description.title }}"
-          data:
-            image: /local/doorbell_snapshot_{{ timestamp }}.jpg
-            ttl: 0
-            priority: high
-            clickAction: "{{ snapshot_url }}"
-            actions:
-              - action: VIEW_PHOTO
-                title: 📷 Photo
-                uri: "{{ snapshot_url }}"
-              - action: OPEN_CAMERA
-                title: 📹 Live
-                uri: /dashboard-home/cameras
-              - action: DISMISS
-                title: ❌ Dismiss
-        enabled: true
-      
-      # Optional: Call REST command for external integration
-      - action: rest_command.doorbell_notification  # Replace with your REST command if needed
-        data:
-          ai_message: "{{ ai_description.response_text }}"
-          ai_title: "{{ ai_description.title }}"
-          image_path: "{{ snapshot_path }}"
-          image_url: "{{ snapshot_url }}"
-        enabled: false  # Disabled by default, enable if you use this
-      
-      # Announce on smart display in kitchen
-      - data:
-          media_player_entity_id: media_player.kitchen_display  # Replace with your display
-          message: "{{ ai_description.response_text }}"
-          cache: true
-        action: tts.speak
-        target:
-          entity_id: tts.google_translate_en_com  # Replace with your TTS service
-        enabled: true
-      
-      # Announce on smart display in office
-      - data:
-          media_player_entity_id: media_player.office_display  # Replace with your display
-          message: "{{ ai_description.response_text }}"
-          cache: true
-        action: tts.speak
-        target:
-          entity_id: tts.google_translate_en_com  # Replace with your TTS service
-        enabled: true
-  
-  # Stream live camera feed to Google Nest Hubs or smart displays
-  - action: camera.play_stream
-    target:
-      entity_id: camera.your_doorbell_camera  # Replace with your doorbell camera entity
-    data:
-      media_player:
-        - media_player.kitchen_display  # Replace with your smart display entities
-        - media_player.office_display
-      format: hls  # Use 'hls' for most devices, 'dash' as alternative
-  
-  # Wait before stopping the stream
-  - delay:
-      seconds: 20  # Adjust duration as needed
-  
-  # Stop the video stream on displays
-  - target:
-      entity_id:
-        - media_player.kitchen_display  # Match the displays from camera.play_stream
-        - media_player.office_display
-    action: media_player.media_stop
-    data: {}
-    enabled: true
-
-# Variables for file paths and URLs
-variables:
-  timestamp: "{{ now().timestamp() | int }}"
-  snapshot_path: /config/www/doorbell_snapshot_{{ timestamp }}.jpg
-  snapshot_url: https://your-ha-instance.com/local/doorbell_snapshot_{{ timestamp }}.jpg  # Replace with your Home Assistant URL
+      image_path: "{{ snapshot_path }}"
 ```
 
-## Automation Using Add-on Events
+The `default('')` in the `rest_command` keeps it safe if `image_path` is omitted — WhoRang then falls back to its own capture. In the WhoRang log, a working press-time snapshot appears as `Using pre-captured snapshot`.
 
-The add-on fires the `doorbell_ring` event on every ring and updates
-`sensor.doorbell_last_visitor` when face recognition is enabled. This automation
-sends a notification when a known visitor is recognised:
+Use **either** Automatic trigger **or** a manual automation, not both. Duplicate calls within 10 seconds are ignored, but one path is easier to troubleshoot.
 
-```yaml
-alias: Welcome Home Notification
-description: Send notification when a known person is at the door
-triggers:
-  - platform: event
-    event_type: doorbell_ring
-conditions:
-  - condition: template
-    value_template: >-
-      {{ states('sensor.doorbell_last_visitor') not in ['unknown', 'unavailable', 'Unknown'] }}
-actions:
-  - service: notify.mobile_app
-    data:
-      message: "{{ states('sensor.doorbell_last_visitor') }} is at the door"
-      title: "Welcome Home!"
-```
+---
 
-## Automation for Unknown Faces
+## 2. Send your own notification on every ring
 
-Alert when the doorbell event has no recognised visitor:
+WhoRang fires a `doorbell_ring` event after each ring. Use it to send a notification your own way:
 
 ```yaml
-alias: Unknown Person Alert
-description: Send alert when an unknown person is detected
+alias: Doorbell ring notification
 triggers:
-  - platform: event
+  - trigger: event
     event_type: doorbell_ring
-conditions:
-  - condition: template
-    value_template: >-
-      {{ states('sensor.doorbell_last_visitor') in ['Unknown', 'unknown'] }}
 actions:
-  - service: notify.mobile_app
+  - action: notify.mobile_app_your_phone
     data:
-      message: "Unknown person detected at the door"
-      title: "⚠️ Security Alert"
+      title: Doorbell
+      message: "{{ trigger.event.data.ai_message or 'Someone is at the door' }}"
       data:
-        priority: high
-        ttl: 0
-        actions:
-          - action: VIEW_EVENT
-            title: "View in Gallery"
-            uri: "/api/hassio_ingress/<your-whorang-slug>/gallery"
+        image: "/local/whorang/{{ trigger.event.data.image_path.split('/')[-1] }}"
 ```
 
-## Placeholder Reference
+The event payload contains:
 
-| Placeholder | Replace With | How to Find |
-|-------------|--------------|-------------|
-| `binary_sensor.your_doorbell_button` | Your doorbell button entity | Developer Tools → States → Search "doorbell" |
-| `camera.your_doorbell_camera` | Your camera entity | Settings → Devices → Camera → Entities |
-| `device_id_speaker_*` | Speaker device IDs | Settings → Devices → Device → Copy ID from URL |
-| `device_id_display_*` | Display device IDs | Settings → Devices → Device → Copy ID from URL |
-| `your_llm_provider_id` | LLM Vision provider ID | LLM Vision integration settings |
-| `notify.mobile_app_phone_*` | Notification service | Developer Tools → Services → Search "notify" |
-| `media_player.kitchen_display` | Media player entities | Developer Tools → States → Search "media_player" |
-| `https://your-home-assistant-url.com` | Your HA external URL | Settings → System → Network → External URL |
+| Field | Meaning |
+|-------|---------|
+| `event_id` | Event number in WhoRang |
+| `timestamp` | Ring time in UTC ISO format |
+| `image_path` | Full path to the stored snapshot (e.g. `/share/doorbell/images/...jpg`) |
+| `ai_message` | AI description, default message, or your custom comment |
 
-## Tips for Best Results
+The `/local/whorang/...` image URL works when **Public Image** is set to `/config/www/whorang` and the send service supports images.
 
-1. **Test incrementally** - Start with the simple automation, then add features
-2. **Check logs** - Monitor Home Assistant logs for errors
-3. **Verify REST command** - Test the doorbell_ring endpoint manually
-4. **Adjust timeouts** - Increase timeout if face recognition is slow
-5. **Optimize AI prompts** - Customize the LLM Vision message for your needs
+---
+
+## 3. Welcome a known visitor
+
+Requires face recognition enabled and at least one known person added on the **Persons** page. The short delay lets WhoRang finish face recognition and update `sensor.doorbell_last_visitor`.
+
+```yaml
+alias: Welcome known visitor
+triggers:
+  - trigger: event
+    event_type: doorbell_ring
+actions:
+  - delay:
+      seconds: 1
+  - if:
+      - condition: template
+        value_template: >-
+          {{ states('sensor.doorbell_last_visitor')
+             not in ['unknown', 'unavailable', 'Unknown', 'None'] }}
+    then:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: Welcome home!
+          message: "{{ states('sensor.doorbell_last_visitor') }} is at the door"
+```
+
+---
+
+## 4. Alert on an unknown visitor
+
+Also requires face recognition enabled. When no known person matches, `sensor.doorbell_last_visitor` is `Unknown`.
+
+```yaml
+alias: Unknown visitor alert
+triggers:
+  - trigger: event
+    event_type: doorbell_ring
+actions:
+  - delay:
+      seconds: 1
+  - if:
+      - condition: template
+        value_template: "{{ states('sensor.doorbell_last_visitor') in ['Unknown', 'unknown'] }}"
+    then:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: Unknown visitor
+          message: "Someone WhoRang could not recognise is at the door."
+```
+
+---
+
+## Placeholder reference
+
+| Placeholder | Replace with | Where to find it |
+|-------------|--------------|------------------|
+| `<addon-hostname>` | Your add-on hostname, e.g. `a48cb117-whorang` | WhoRang **Settings → Doorbell Trigger → Copy automation YAML** fills it in automatically; or see the app's **Info** page |
+| `binary_sensor.your_doorbell_sensor` | Your doorbell sensor | WhoRang **Settings → Doorbell Trigger** shows all `binary_sensor.*` / `event.*` choices |
+| `camera.your_doorbell_camera` | Your doorbell camera | WhoRang **Settings → Camera** shows all `camera.*` entities |
+| `notify.mobile_app_your_phone` | Your notify service | Home Assistant notify service name, e.g. from the Companion app |
+| `/config/www/whorang` | Public Image folder | WhoRang **Settings → Public Image** (must be under `/config/www`) |
+
+---
+
+## Tips
+
+1. **Start with Automatic trigger** — only move to manual automation if you need custom behaviour.
+2. **Pick one ring method** — Automatic trigger or a manual automation; rapid duplicates are debounced for 10 seconds.
+3. **Test in steps** — verify the camera with **Test Connection**, then trigger a ring, then add extra actions.
+4. **Check the app log** — **Settings → Apps → WhoRang Doorbell → Log** shows capture, AI, and notification details.

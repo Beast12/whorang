@@ -1,79 +1,101 @@
 # WhoRang — Doorbell History for Home Assistant
 
 [![Version](https://img.shields.io/badge/version-1.0.182-blue.svg)](https://github.com/Beast12/whorang/releases)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-blue.svg)](https://www.home-assistant.io/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/license/mit)
+[![Home Assistant App](https://img.shields.io/badge/Home%20Assistant-App-blue.svg)](https://www.home-assistant.io/)
 [![Build](https://github.com/Beast12/whorang/actions/workflows/build.yml/badge.svg)](https://github.com/Beast12/whorang/actions/workflows/build.yml)
 
-WhoRang is a Home Assistant add-on that captures a doorbell image when your bell rings, stores the event (image + timestamp + weather + optional AI description), and shows everything in a clean web UI. All processing is local — no cloud.
+WhoRang is a Home Assistant app (add-on) that saves a snapshot every time your doorbell rings, together with the time, weather, and an optional AI description or recognised visitor. Everything appears in a simple panel inside Home Assistant.
+
+It works on Home Assistant OS / Supervised on **amd64** and **aarch64** (64-bit ARM, e.g. Raspberry Pi 4/5 running 64-bit Home Assistant OS).
+
+## What you get
+
+- **Doorbell history** — every ring is saved with a snapshot, timestamp, weather, and comment
+- **No YAML needed** — WhoRang listens directly to your doorbell sensor or event entity
+- **Web panel** — Dashboard, Gallery, Persons, and Settings inside Home Assistant
+- **Notifications** — send rings to your phone or other HA notify services, Gotify, or a webhook
+- **Optional AI description** — one-liner from the [LLM Vision](https://github.com/valentinfrlch/ha-llmvision) integration
+- **Optional face recognition** — name known visitors and review unrecognised faces (local processing)
+- **Home Assistant sensors and events** — use rings in your own dashboards and automations
+
+> Snapshots, storage, and face recognition run locally on your Home Assistant machine. Optional AI descriptions and notifications send data only to the services you configure.
 
 ---
 
-## Features
+## Install
 
-- **Event history** — every ring is stored with image, timestamp, weather snapshot, and an optional comment or AI description
-- **Built-in HA trigger** — select a doorbell `binary_sensor` or `event` entity in Settings and WhoRang listens directly via Home Assistant — no YAML or automation required
-- **Web UI** — dashboard, gallery with date/person filtering, and settings page accessible via HA ingress
-- **Face recognition** — optional InsightFace-powered identification of known people (disabled by default)
-- **HA sensors** — three sensors updated on each ring for use in automations and dashboards
-- **Notifications** — HA push notifications and optional Gotify / generic webhook
-- **Weather integration** — captures current conditions from any HA weather entity on each ring
-- **AI description** — accepts AI-generated text via the ring endpoint (works with [LLM Vision](https://github.com/valentinfrlch/ha-llmvision))
-- **Multi-arch** — amd64 and aarch64 images built and published to GHCR
+1. In Home Assistant, go to **Settings → Apps** (called **Add-ons** in older versions).
+2. Click **⋮ → Repositories**, paste `https://github.com/Beast12/whorang`, and click **Add**.
+3. Find **WhoRang Doorbell** in the app store and click **Install**.
+4. Click **Start**, then open **WhoRang Doorbell** from the Home Assistant sidebar.
 
 ---
 
-## Installation
+## First setup (about 5 minutes)
 
-1. In Home Assistant go to **Settings → Add-ons → Add-on Store**
-2. Click **⋮ → Repositories** and add `https://github.com/Beast12/whorang`
-3. Find **WhoRang Doorbell** and click **Install**
-4. Start the add-on — it appears as **WhoRang Doorbell** in your sidebar
+1. **Camera** — open the WhoRang panel → **Settings → Camera**. Choose **HA Entity** (recommended) and pick your doorbell camera, or choose **Manual URL** for an RTSP/HTTP snapshot URL. Click **Save Settings**, then **Test Connection**.
+2. **Doorbell trigger** — in **Settings → Doorbell Trigger**, pick your doorbell sensor or event entity. Doorbell-like entities are sorted first and marked with **★**. Turn on **Automatic trigger** and click **Save Trigger**. The badge should change to **Listening** with your entity name.
+3. **Public image (recommended)** — needed for AI descriptions and images in phone notifications. When you enable AI or notifications, WhoRang automatically uses `/config/www/whorang` if no path is set.
+4. **Optional extras** — configure **Weather**, **AI Description** (requires the LLM Vision integration in HA), **Notifications**, and **Face Recognition** as needed.
+5. **Test** — use **Test Ring** on the Dashboard (or wait for a real ring). It runs the full capture, AI, notification, sensor, and event pipeline. **Test Ring sends real notifications.**
 
----
-
-## Configuration
-
-Set these in the add-on **Configuration** tab. You must provide either `camera_entity` or `camera_url`.
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `camera_entity` | string | `""` | HA camera entity ID (e.g. `camera.front_door`) — recommended |
-| `camera_url` | string | — | Direct RTSP or HTTP URL — fallback if no entity |
-| `storage_path` | string | `/share/doorbell` | Where images and the database are stored |
-| `retention_days` | int (1–365) | `30` | Events older than this are deleted automatically |
-| `notification_webhook` | string | `""` | Gotify or generic webhook URL |
-| `ha_access_token` | string | `""` | Long-lived HA token (only needed outside the Supervisor) |
-| `face_recognition_enabled` | bool | `false` | Load InsightFace model at startup |
-| `face_recognition_model` | string | `buffalo_sc` | `buffalo_sc` (fast) / `buffalo_s` / `buffalo_l` (accurate) |
-
-> All settings can also be changed from the **Settings** page in the web UI without restarting.
+> Use **either** Automatic trigger **or** a manual Home Assistant automation, not both. WhoRang ignores duplicate rings within 10 seconds, but one trigger path is simpler.
 
 ---
 
-## Triggering a Ring
+## Home Assistant entities
 
-### Automatic trigger (recommended)
+WhoRang creates these entities automatically:
 
-Open the add-on web UI → **Settings → Doorbell Trigger**, select your doorbell
-sensor or `event` entity, enable **Automatic trigger**, and click **Save Trigger**.
-WhoRang listens to Home Assistant directly — no `rest_command`, automation, or
-restart is needed. Use **Test Ring** to verify the full capture and notification
-flow.
+| Entity | What it shows |
+|--------|---------------|
+| `sensor.doorbell_last_event` | Timestamp of the latest ring (attributes: `event_id`, `description`) |
+| `sensor.doorbell_total_events` | Total rings recorded |
+| `sensor.doorbell_today_count` | Rings recorded today |
+| `sensor.doorbell_last_weather` | Weather at the last ring, e.g. `Cloudy, 8°C` |
+| `binary_sensor.doorbell_person_detected` | On for 30 seconds after a ring |
+| `sensor.doorbell_last_visitor` | Last recognised visitor, or `Unknown` (face recognition enabled only) |
+| `sensor.doorbell_last_visitor_confidence` | Match confidence 0–100% or `unknown` (face recognition enabled only) |
 
-### Manual automation (advanced)
+Each ring also fires a `doorbell_ring` event with `event_id`, `timestamp`, `image_path`, and `ai_message`. See [DOCS.md](doorbell-addon/DOCS.md) for examples.
 
-You can still call the REST endpoint from your own automation or scripts:
+---
 
-```
-POST http://<addon-hostname>:8099/api/doorbell/ring
-```
+## The web panel
 
-The **Doorbell Trigger → Manual automation (advanced)** section in Settings
-generates the correct `rest_command` and automation YAML for your installation
-(including the optional press-time snapshot variant).
+| Page | What it does |
+|------|--------------|
+| **Dashboard** | Setup checklist, recent events, storage usage; select and delete events or edit comments |
+| **Gallery** | Event cards with date filter, image viewer, face overlays, comments, and Load More |
+| **Persons** | Add and manage known people, plus review and assign unrecognised faces |
+| **Settings** | Camera, storage, public image, trigger, weather, AI, notifications, face recognition |
 
-Manually, add this to `configuration.yaml`:
+---
+
+## Optional features
+
+### Notifications
+
+In **Settings → Notifications**, tick the Home Assistant `notify.*` services that should receive each ring, and/or enter a webhook URL. Use **Test Notification** to check your setup.
+
+- Phone/Telegram/HTML5 notifications include the snapshot when **Public Image** is configured.
+- TTS/Alexa/Google services receive the message text only.
+- Gotify URLs (containing `/message`) are detected automatically; other URLs receive a generic JSON POST.
+
+### AI description
+
+Install and configure the [LLM Vision](https://github.com/valentinfrlch/ha-llmvision) integration in Home Assistant, then enable **AI Description** in WhoRang and select your LLM Vision provider. If the call fails, WhoRang uses your **Default message**.
+
+### Face recognition
+
+Optional and disabled by default; it adds a few seconds to startup and uses CPU (**not recommended for a Raspberry Pi unless needed**). Enable it in **Settings → Face Recognition**, then open **Persons** to add people and photos. Upload 3–5 clear, well-lit photos per person for best results. Unrecognised faces appear under the **Unrecognised** tab, where you can assign them to a person or dismiss them.
+
+---
+
+## Manual automation or REST API (advanced)
+
+Most users should use **Automatic trigger**. If you need custom automation logic, you can call WhoRang from Home Assistant:
 
 ```yaml
 rest_command:
@@ -82,158 +104,31 @@ rest_command:
     method: POST
 ```
 
-Then create an automation:
-
-```yaml
-alias: Doorbell ring
-triggers:
-  - trigger: state
-    entity_id: binary_sensor.your_doorbell_sensor
-    from: "off"
-    to: "on"
-actions:
-  - action: rest_command.doorbell_ring
-```
-
-> The addon hostname follows the pattern `<hash>-whorang`. Find it on the add-on info page or use the Trigger Helper which fills it in automatically.
-
-For automations that pass AI descriptions, camera snapshots, or weather data, see the [detailed automation guide](doorbell-addon/AUTOMATION.md).
-
----
-
-## Home Assistant Integration
-
-### Sensors
-
-Seven sensors are registered — five are always created, and two more only when face recognition is enabled:
-
-| Sensor | Description |
-|--------|-------------|
-| `sensor.doorbell_last_event` | Timestamp of the most recent ring (attributes: `event_id`, `description`) |
-| `sensor.doorbell_total_events` | Total number of stored rings |
-| `sensor.doorbell_today_count` | Number of rings recorded today (resets at midnight) |
-| `sensor.doorbell_last_weather` | Weather at the time of the last ring (e.g. `"sunny, 18°C"`) |
-| `binary_sensor.doorbell_person_detected` | On for 30 s after a ring |
-| `sensor.doorbell_last_visitor` | Name of the last recognised visitor — only created when face recognition is enabled |
-| `sensor.doorbell_last_visitor_confidence` | Match confidence of the last recognised visitor (0–100%) — only created when face recognition is enabled |
-
-### Event
-
-A `doorbell_ring` event is fired after each ring:
-
-```json
-{
-  "event_id": 42,
-  "timestamp": "2026-04-01T10:30:00",
-  "image_path": "/share/doorbell/images/doorbell_20260401_103000.jpg",
-  "ai_message": "Someone suspicious-looking with a package"
-}
-```
-
-Use this in automations for instant reaction without polling:
-
-```yaml
-alias: Notify on doorbell ring
-triggers:
-  - trigger: event
-    event_type: doorbell_ring
-actions:
-  - action: notify.mobile_app_your_phone
-    data:
-      message: "{{ trigger.event.data.ai_message }}"
-      title: "Doorbell"
-```
-
----
-
-## Web UI
-
-Access via the **WhoRang Doorbell** sidebar panel (HA ingress) or directly at `http://your-ha-ip:8099`.
-
-| Page | What it does |
-|------|-------------|
-| Dashboard | Recent events, statistics, quick links |
-| Gallery | All events with image, description, weather; filter by date or person |
-| People | Add/manage known people for face recognition |
-| Settings | Camera, AI, notifications, face recognition, trigger helper |
-
----
-
-## Face Recognition
-
-Optional, powered by [InsightFace](https://github.com/deepinsight/insightface). Disabled by default — adds ~2–5 s to startup and meaningful CPU load.
-
-**To enable:**
-1. Set `face_recognition_enabled: true` in the add-on configuration (or via Settings UI)
-2. Go to the **People** page and add known people with face photos
-3. On each ring the add-on will attempt to match detected faces
-
-**Models:** `buffalo_sc` (fastest, recommended for most installs), `buffalo_s`, `buffalo_l` (most accurate). Models are downloaded once and cached in `<storage_path>/insightface_models/`.
-
----
-
-## Notifications
-
-### HA Push Notifications
-
-Configure in **Settings → Notifications**. Select any `notify.*` service loaded in HA. Each ring sends the AI description and doorbell image (where supported — mobile app, Telegram, HTML5).
-
-### Gotify
-
-Enter a Gotify URL in **Settings → Webhook URL**:
-
-```
-https://gotify.example.com/message?token=YOUR_TOKEN
-```
-
-The add-on auto-detects Gotify URLs and formats payloads accordingly. Use **Test Notifications** to verify.
-
-### Generic Webhook
-
-Any URL in the webhook field receives a POST with this JSON body on each ring:
-
-```json
-{
-  "event_id": 42,
-  "timestamp": "2026-04-01T10:30:00",
-  "ai_message": "Someone at the door",
-  "image_path": "/share/doorbell/images/doorbell_20260401_103000.jpg"
-}
-```
-
----
-
-## Storage Layout
-
-```
-/share/doorbell/
-├── database/doorbell.db          SQLite event database
-├── images/                       Doorbell snapshots
-├── persons/                      Known person thumbnails
-├── face_crops/                   Unrecognised face crops (inbox)
-├── insightface_models/           InsightFace model cache (downloaded once)
-└── config/settings.json          Persisted UI settings
-```
+The add-on hostname looks like `<hash>-whorang` and is shown on the app's **Info** page. The **Settings → Doorbell Trigger → Manual automation (advanced)** section generates the full YAML for you, including an optional press-time snapshot to reduce capture delay. See [AUTOMATION.md](doorbell-addon/AUTOMATION.md) for examples.
 
 ---
 
 ## Troubleshooting
 
-**No events appearing**
-- Check HA logs for REST command errors
-- Use the Trigger Helper to verify the addon hostname in your `rest_command` URL
-- Check automation traces to confirm the trigger fires
+| Problem | Try this |
+|---------|----------|
+| No events appear | Check the Dashboard **Finish Setup** checklist, confirm the trigger badge says **Listening**, and run **Test Ring**. Wait 10 seconds between tests. |
+| Camera capture fails | Click **Test Connection** in Camera settings; verify the camera entity is available in HA, or test an RTSP/HTTP URL in VLC. |
+| AI description missing | Confirm LLM Vision is installed and configured in HA, a provider is selected in WhoRang, and **Public Image** is set. Check the app log. |
+| No image in push notification | Set **Public Image** to a folder under `/config/www` (default `/config/www/whorang`) and use a service that supports images (mobile app, Telegram, HTML5). |
+| Face recognition not matching | Add 3–5 clear photos per person, try the `buffalo_l` model, and lower **Recognition Threshold** slightly to be more lenient. |
+| Trigger says Connecting or Connection error | Open **Settings → Doorbell Trigger** and click **Save Trigger** again, then check the app log. |
 
-**Camera not capturing**
-- Use **Settings → Test Capture** to verify camera connectivity
-- For RTSP: test the URL with VLC first
-- For HA camera entities: confirm the entity is available in Developer Tools
+The app log is in **Settings → Apps → WhoRang Doorbell → Log**.
 
-**Face recognition not matching**
-- Upload 3–5 clear, well-lit photos per person from different angles
-- Lower the confidence threshold in Settings (lower = more lenient)
-- Check add-on logs for InsightFace errors
+---
 
+## Documentation
+
+- [Full user guide](doorbell-addon/DOCS.md) — setup, settings, sensors, events, notifications, face recognition, storage, troubleshooting
+- [Automation examples](doorbell-addon/AUTOMATION.md) — custom automations and events
+- [Changelog](doorbell-addon/CHANGELOG.md)
+- [Developer & testing guide](doorbell-addon/TESTING.md)
 
 ---
 
@@ -256,27 +151,14 @@ mypy doorbell-addon/src/ --config-file doorbell-addon/mypy.ini
 python3 -m pytest doorbell-addon/tests/
 ```
 
-See [TESTING.md](doorbell-addon/TESTING.md) for local install instructions.
-
----
-
-## Documentation
-
-- [Automation Examples](doorbell-addon/AUTOMATION.md)
-- [DOCS.md](doorbell-addon/DOCS.md) — full configuration reference
-- [Changelog](doorbell-addon/CHANGELOG.md)
-- [Testing Guide](doorbell-addon/TESTING.md)
-
 ---
 
 ## Support
 
-- Bug reports: [GitHub Issues](https://github.com/Beast12/whorang/issues)
-- Discussions: [GitHub Discussions](https://github.com/Beast12/whorang/discussions)
+- Bugs and feature requests: [GitHub Issues](https://github.com/Beast12/whorang/issues)
+- Questions: [GitHub Discussions](https://github.com/Beast12/whorang/discussions)
 
----
-
-## Support the Project
+## Support the project
 
 <div align="center">
 

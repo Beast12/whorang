@@ -1,150 +1,71 @@
-# Testing Your Private Doorbell Addon in Home Assistant
+# Testing and Development Guide
 
-## 🚀 Quick Start - Local Installation
+This guide is for developing and testing WhoRang locally. For normal installation and setup, see [DOCS.md](DOCS.md).
 
-### Option 1: Automated Installation Script
+## Requirements
+
+- Python **3.11** for the back end and unit tests
+- Node.js (optional) for the trigger-helper YAML generator test
+- Docker (optional) for building the add-on image
+
+## Run the checks
+
+From the repository root:
+
 ```bash
-cd /home/koen/Github/whorang/doorbell-addon
-sudo ./install-local.sh
+# Lint (errors only)
+flake8 doorbell-addon/src/ --count --select=E9,F63,F7,F82 --show-source --statistics
+
+# Type check
+mypy doorbell-addon/src/ --config-file doorbell-addon/mypy.ini
 ```
 
-### Option 2: Manual Installation
+Run the unit tests (they use temporary storage, not your live data):
 
-1. **Copy addon to Home Assistant:**
 ```bash
-# Find your HA addons directory (one of these):
-sudo mkdir -p /usr/share/hassio/addons/local
-sudo mkdir -p /data/addons/local  
-sudo mkdir -p /config/addons/local
-
-# Copy the addon
-sudo cp -r /home/koen/Github/whorang/doorbell-addon /usr/share/hassio/addons/local/doorbell-face-recognition
+cd doorbell-addon
+python3 -m pytest tests/
 ```
 
-2. **Restart Home Assistant Supervisor:**
+Run the trigger-helper JavaScript test:
+
 ```bash
-sudo systemctl restart hassio-supervisor
+cd doorbell-addon
+node web/static/js/automation-yaml.test.js
 ```
 
-3. **Install via UI:**
-   - Go to **Settings → Add-ons → Local add-ons**
-   - Find "Doorbell Face Recognition"
-   - Click **Install**
+## Build the image
 
-## 🔧 Configuration
-
-### Required Settings
-```yaml
-camera_url: "rtsp://your-camera-ip:554/stream"  # Your actual camera
-storage_path: "/share/doorbell"                 # Default is fine
-retention_days: 30                              # Adjust as needed
-face_confidence_threshold: 0.6                  # 0.6 recommended
-```
-
-### Optional Settings
-```yaml
-notification_webhook: "http://your-webhook-url"  # For notifications
-database_encryption: false                      # Enable for security
-```
-
-## 📱 Testing Face Recognition
-
-### 1. Access Web Interface
-- URL: `http://your-ha-ip:8099`
-- Available immediately after addon starts
-
-### 2. Add Known Faces
-1. Go to **Dashboard** → **Manage People**
-2. Click **Add Person**
-3. Upload clear face photos
-4. System will extract and store face encodings
-
-### 3. Test Camera Integration
-1. Configure your camera URL in addon settings
-2. Use **Manual Capture** to test camera connection
-3. Check **Gallery** for captured images
-
-### 4. Monitor Home Assistant Integration
-Check these entities in HA:
-- `sensor.doorbell_last_event`
-- `sensor.doorbell_known_faces_today`
-- `sensor.doorbell_unknown_faces_today`
-- `sensor.doorbell_total_events`
-
-## 🐛 Troubleshooting
-
-### Addon Not Appearing
 ```bash
-# Check addon directory exists
-ls -la /usr/share/hassio/addons/local/doorbell-face-recognition
-
-# Restart supervisor
-sudo systemctl restart hassio-supervisor
-
-# Check supervisor logs
-sudo journalctl -u hassio-supervisor -f
+cd doorbell-addon
+docker build -t whorang .
 ```
 
-### Face Recognition Not Working
-1. Check addon logs for "Face recognition capabilities loaded successfully"
-2. Verify camera URL is accessible from HA
-3. Test manual capture first
+The add-on is built for **amd64** and **aarch64** by GitHub Actions; see [`.github/workflows/build.yml`](../.github/workflows/build.yml).
 
-### Camera Connection Issues
-- Ensure camera URL is correct and accessible
-- Try different stream formats (RTSP/HTTP)
-- Check network connectivity from HA to camera
+## Test inside Home Assistant
 
-## 🔍 Logs and Debugging
+1. Add this repository as a custom app repository or install the add-on as a local app.
+2. Start **WhoRang Doorbell** and open its panel.
+3. **Settings → Camera**: select a camera and click **Test Connection**.
+4. **Settings → Doorbell Trigger**: select your doorbell entity, enable **Automatic trigger**, and click **Save Trigger**. Confirm the badge says **Listening**.
+5. **Settings → Notifications**: click **Test Notification** to verify your notify service/webhook.
+6. **Dashboard → Test Ring**: runs the full capture + AI + face + weather + notification + sensor/event pipeline. **Test Ring sends real notifications.**
 
-### View Addon Logs
-- Home Assistant → Settings → Add-ons → Doorbell Face Recognition → Log
+Useful checks:
 
-### Enable Debug Mode
-Add to addon configuration:
-```yaml
-debug: true
-```
+- App log: **Settings → Apps → WhoRang Doorbell → Log**
+- Health check: `GET http://<addon-hostname>:8099/health`
+- Integration status: `GET http://<addon-hostname>:8099/api/integration/status`
 
-### Check Face Recognition Status
-The addon logs will show:
-- "Face recognition capabilities loaded successfully" ✅
-- "Loaded X known face encodings" 
-- Camera connection status
-- Face detection results
+## Release notes
 
-## 📊 Expected Behavior
+Pushing to `main` with a new version in `doorbell-addon/config.yaml` triggers the release workflow, which builds amd64/aarch64 images and publishes a GitHub release. Keep these files in sync before releasing:
 
-### Successful Startup
-```
-Face recognition capabilities loaded
-2025-12-12 08:17:00 [info     ] Starting Doorbell Face Recognition addon version=1.0.126...
-Directory ensured path=/share/doorbell
-Loaded X known face encodings
-```
+- `doorbell-addon/config.yaml` (`version`)
+- `doorbell-addon/build.yaml` (version label and `DOORBELL_VERSION`)
+- `doorbell-addon/requirements.txt` (`# Version:` comment)
+- `doorbell-addon/src/config.py` (`app_version`)
+- `README.md` version badge
 
-### Face Detection
-```
-Face detected with confidence 0.85
-Known person: John Doe (confidence: 0.92)
-Event saved to database
-Home Assistant sensor updated
-```
-
-## 🚀 Next Steps After Testing
-
-1. **Add more face samples** for better recognition accuracy
-2. **Configure notifications** via webhook or HA automations  
-3. **Set up automations** based on face detection events
-4. **Adjust confidence threshold** based on your results
-5. **Monitor storage usage** and adjust retention settings
-
-## 🔒 Production Deployment
-
-Once testing is complete, you can:
-1. **Publish to GitHub** (make repo public)
-2. **Set up GitHub Actions** for automated builds
-3. **Publish to Home Assistant Community Add-ons**
-4. **Create HACS integration** for easy updates
-
-Your addon is now production-ready with full ML-based face recognition!
+See [CHANGELOG.md](CHANGELOG.md) for release history.
