@@ -12,7 +12,7 @@ import structlog
 
 from .config import settings
 from .database import db
-from .face_recognition_service import face_recognition_service
+from .face_recognition_service import face_recognition_service, serialize_embedding
 from .ha_camera import ha_camera_manager
 from .ha_integration import ha_integration
 from .utils import HomeAssistantAPI
@@ -189,6 +189,7 @@ async def run_ring_pipeline(
         face_data_json = json.dumps([
             {
                 "name": f.name,
+                "person_id": f.person_id,
                 "bbox": list(f.bbox),
                 "score": round(f.score, 3),
                 "det_score": round(f.det_score, 3),
@@ -215,7 +216,15 @@ async def run_ring_pipeline(
                     face_recognition_service.save_face_crop,
                     image_path, iface.bbox, event.id, idx,
                 )
-                db.add_face_crop(event.id, crop_path)
+                crop_embedding = None
+                if idx < len(face_raw):
+                    try:
+                        crop_embedding = serialize_embedding(
+                            face_raw[idx].embedding
+                        )
+                    except Exception:
+                        crop_embedding = None
+                db.add_face_crop(event.id, crop_path, embedding=crop_embedding)
             except Exception as crop_err:
                 logger.warning("Failed to save face crop", error=str(crop_err))
 

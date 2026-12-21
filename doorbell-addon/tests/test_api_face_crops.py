@@ -144,3 +144,38 @@ def test_assign_face_crop_both_fields_returns_422(client):
 def test_assign_face_crop_neither_field_returns_422(client):
     resp = client.post("/api/face-crops/1/assign", json={})
     assert resp.status_code == 422
+
+
+def test_assign_face_crop_reuses_stored_embedding(client, tmp_path):
+    """Crops saved with an embedding must reuse it instead of re-analysing the crop."""
+    import numpy as np
+    from unittest.mock import patch as _patch
+    from src.face_recognition_service import serialize_embedding
+
+    crop_file = tmp_path / "face_crops" / "5_0.jpg"
+    crop_file.parent.mkdir(parents=True, exist_ok=True)
+    crop_file.write_bytes(b"fake-image")
+    emb_bytes = serialize_embedding(np.array([0.1, 0.2, 0.3], dtype="float32"))
+    client._mock_db.get_face_crop.return_value = {
+        "id": 1, "event_id": 5, "image_path": str(crop_file),
+        "embedding": emb_bytes, "dismissed": 0,
+        "created_at": "2026-01-01", "event_timestamp": "2026-01-01",
+    }
+    client._mock_db.get_person.return_value = {
+        "id": 2, "name": "Alice", "thumbnail_path": None
+    }
+    client._mock_db.add_person_embedding.return_value = 11
+
+    mock_img = MagicMock()
+    mock_img.width = 200
+    mock_img.height = 200
+    mock_img.resize.return_value = mock_img
+    mock_img.convert.return_value = mock_img
+
+    with _patch("PIL.ImageOps.exif_transpose", return_value=mock_img), \
+         _patch("PIL.Image.open", return_value=mock_img), \
+         _patch("src.app.os.rename"):
+        resp = client.post("/api/face-crops/1/assign", json={"person_id": 2})
+    assert resp.status_code == 200
+    client._mock_frs.analyze_image.assert_not_called()
+    assert client._mock_db.add_person_embedding.call_args[0][1] == emb_bytes

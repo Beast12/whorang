@@ -347,3 +347,75 @@ def test_dismiss_face_crop(tmp_path):
     crops = mgr.get_face_crops(dismissed=True)
     assert len(crops) == 1
     assert crops[0]["dismissed"] == 1
+
+
+# ── Face recognition cleanup / embedding storage ───────────────────────────
+
+def test_delete_person_cascades_person_embeddings(tmp_path):
+    mgr = make_db(tmp_path)
+    pid = mgr.add_person("Alice")
+    mgr.add_person_embedding(pid, _make_embedding_bytes(), None)
+    assert mgr.delete_person(pid) is True
+    with sqlite3.connect(mgr.db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM person_embeddings").fetchone()[0]
+    assert count == 0
+
+
+def test_delete_events_cascades_face_crops_and_deletes_files(tmp_path):
+    mgr = make_db(tmp_path)
+    img = tmp_path / "event.jpg"
+    crop_img = tmp_path / "crop.jpg"
+    img.write_bytes(b"img")
+    crop_img.write_bytes(b"crop")
+    event = mgr.add_doorbell_event(image_path=str(img))
+    mgr.add_face_crop(event.id, str(crop_img))
+
+    assert mgr.delete_events([event.id]) == 1
+    assert not img.exists()
+    assert not crop_img.exists()
+    with sqlite3.connect(mgr.db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM face_crops").fetchone()[0]
+    assert count == 0
+
+
+def test_cleanup_old_events_removes_crops_and_files(tmp_path):
+    from datetime import datetime, timedelta
+
+    mgr = make_db(tmp_path)
+    img = tmp_path / "old.jpg"
+    crop_img = tmp_path / "old_crop.jpg"
+    img.write_bytes(b"img")
+    crop_img.write_bytes(b"crop")
+    event = mgr.add_doorbell_event(image_path=str(img))
+    mgr.add_face_crop(event.id, str(crop_img))
+    old_ts = (datetime.now() - timedelta(days=90)).isoformat()
+    with sqlite3.connect(mgr.db_path) as conn:
+        conn.execute(
+            "UPDATE doorbell_events SET timestamp = ? WHERE id = ?",
+            (old_ts, event.id),
+        )
+        conn.commit()
+
+    assert mgr.cleanup_old_events() == 1
+    assert not img.exists()
+    assert not crop_img.exists()
+    with sqlite3.connect(mgr.db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM face_crops").fetchone()[0]
+    assert count == 0
+
+
+def test_face_crop_stores_and_returns_embedding(tmp_path):
+    mgr = make_db(tmp_path)
+    event = mgr.add_doorbell_event(image_path="/img/test.jpg")
+    emb = _make_embedding_bytes()
+    crop_id = mgr.add_face_crop(event.id, "/face_crops/1_0.jpg", embedding=emb)
+    crop = mgr.get_face_crop(crop_id)
+    assert crop["embedding"] == emb
+
+
+def test_get_person_embedding_vectors(tmp_path):
+    mgr = make_db(tmp_path)
+    pid = mgr.add_person("Alice")
+    emb = _make_embedding_bytes()
+    mgr.add_person_embedding(pid, emb, None)
+    assert mgr.get_person_embedding_vectors(pid) == [emb]

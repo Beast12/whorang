@@ -298,3 +298,55 @@ async def test_public_image_write_failure_skips_llm(tmp_path, pipeline_mod):
     # LLM was not called because public copy failed → public_filename is None
     mock_ha_api.call_llmvision.assert_not_called()
     assert result["ai_message"] == "Someone is at the door"
+
+
+@pytest.mark.asyncio
+async def test_face_results_store_person_id_and_unknown_embedding(tmp_path, pipeline_mod):
+    import json
+    import numpy as np
+    from src.face_recognition_service import FaceResult, IdentifiedFace, load_embedding
+
+    mocks = _make_mocks(tmp_path, llm_enabled=False)
+    mock_settings, _mock_camera, mock_db, mock_frs, _mock_ha, _mock_notify = mocks
+    mock_settings.face_recognition_enabled = True
+    mock_frs.is_ready.return_value = True
+
+    unknown_raw = FaceResult(
+        bbox=(1, 2, 30, 40),
+        embedding=np.array([0.125, -0.25], dtype="float32"),
+        det_score=0.91,
+    )
+    alice_raw = FaceResult(
+        bbox=(50, 2, 30, 40),
+        embedding=np.array([0.5, 0.5], dtype="float32"),
+        det_score=0.95,
+    )
+    mock_frs.analyze_image.return_value = [unknown_raw, alice_raw]
+    mock_frs.identify_faces.return_value = [
+        IdentifiedFace(bbox=unknown_raw.bbox, name="Unknown", score=0.0,
+                       det_score=unknown_raw.det_score),
+        IdentifiedFace(bbox=alice_raw.bbox, name="Alice", score=0.93,
+                       det_score=alice_raw.det_score, person_id=7),
+    ]
+    crop_path = str(tmp_path / "crop.jpg")
+    mock_frs.save_face_crop.return_value = crop_path
+
+    patches = _patch_pipeline(pipeline_mod, *mocks)
+    for p in patches:
+        p.start()
+    try:
+        await pipeline_mod.run_ring_pipeline()
+    finally:
+        for p in patches:
+            p.stop()
+
+    face_data = json.loads(mock_db.add_doorbell_event.call_args.kwargs["face_data"])
+    assert [(f["name"], f["person_id"]) for f in face_data] == [
+        ("Unknown", None), ("Alice", 7)
+    ]
+
+    mock_frs.save_face_crop.assert_called_once()
+    crop_call = mock_db.add_face_crop.call_args
+    assert crop_call.args == (42, crop_path)
+    stored = load_embedding(crop_call.kwargs["embedding"])
+    assert np.array_equal(stored, unknown_raw.embedding)

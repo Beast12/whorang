@@ -19,7 +19,14 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings
 from .database import db
-from .face_recognition_service import face_recognition_service
+from .face_recognition_service import (
+    face_recognition_service,
+    is_usable_face,
+    load_embedding,
+    pick_best_face,
+    pick_face_for_person,
+    serialize_embedding,
+)
 from .ha_camera import ha_camera_manager
 from .ha_integration import ha_integration
 from .ha_trigger import trigger_listener
@@ -878,9 +885,17 @@ async def get_storage_info_api():
 async def get_face_recognition_status():
     """Get face recognition service status."""
     persons = db.get_persons()
+    service_status = face_recognition_service.get_status()
+    if not isinstance(service_status, dict):
+        service_status = {}
+    error = service_status.get("error")
+    loaded_model = service_status.get("loaded_model")
     return {
         "enabled": settings.face_recognition_enabled,
         "model_loaded": face_recognition_service.is_ready(),
+        "model_loading": bool(service_status.get("loading", False)),
+        "model_error": error if isinstance(error, str) else None,
+        "loaded_model_name": loaded_model if isinstance(loaded_model, str) else None,
         "model_name": settings.face_recognition_model,
         "person_count": len(persons),
         "threshold": settings.face_recognition_threshold,
@@ -1066,8 +1081,6 @@ async def add_person_sample(
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
     import tempfile
-    import io as _io
-    import numpy as np
     from PIL import Image, ImageOps
     suffix = os.path.splitext(image.filename or ".jpg")[1] or ".jpg"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -1081,10 +1094,21 @@ async def add_person_sample(
             raise HTTPException(
                 status_code=422, detail="No face detected in uploaded image"
             )
-        best_face = max(faces, key=lambda f: f.det_score)
-        buf = _io.BytesIO()
-        np.save(buf, best_face.embedding)
-        emb_bytes = buf.getvalue()
+        usable_faces = [f for f in faces if is_usable_face(f)]
+        if not usable_faces:
+            raise HTTPException(
+                status_code=422,
+                detail="Face is too small or unclear — upload a closer, sharper photo",
+            )
+        known_vectors = []
+        if len(usable_faces) > 1:
+            try:
+                rows = db.get_person_embedding_vectors(person_id) or []
+                known_vectors = [load_embedding(row) for row in rows]
+            except Exception as e:
+                logger.warning("Failed to load person samples for matching", error=str(e))
+        best_face = pick_face_for_person(usable_faces, known_vectors)
+        emb_bytes = serialize_embedding(best_face.embedding)
         # Crop thumbnail
         os.makedirs(settings.persons_path, exist_ok=True)
         img_pil = ImageOps.exif_transpose(
@@ -1221,32 +1245,44 @@ async def assign_face_crop(crop_id: int, request: Request):
         person_id = int(data["person_id"])
 
     try:
-        faces = await asyncio.to_thread(
-            face_recognition_service.analyze_image, crop["image_path"]
-        )
-        if not faces:
-            if created_person_id:
-                db.delete_person(created_person_id)
-            raise HTTPException(status_code=422, detail="No face detected in crop image")
-
-        best_face = max(faces, key=lambda f: f.det_score)
-        import io as _io
-        import numpy as np
-        buf = _io.BytesIO()
-        np.save(buf, best_face.embedding)
-        emb_bytes = buf.getvalue()
+        stored_embedding = crop.get("embedding")
+        best_face = None
+        emb_bytes = None
+        if stored_embedding:
+            try:
+                load_embedding(stored_embedding)
+                emb_bytes = bytes(stored_embedding)
+            except Exception:
+                emb_bytes = None
+        if emb_bytes is None:
+            faces = await asyncio.to_thread(
+                face_recognition_service.analyze_image, crop["image_path"]
+            )
+            if not faces:
+                if created_person_id:
+                    db.delete_person(created_person_id)
+                raise HTTPException(
+                    status_code=422, detail="No face detected in crop image"
+                )
+            best_face = pick_best_face(faces)
+            emb_bytes = serialize_embedding(best_face.embedding)
 
         os.makedirs(settings.persons_path, exist_ok=True)
         from PIL import Image, ImageOps
         img_pil = ImageOps.exif_transpose(
             Image.open(crop["image_path"])
         ).convert("RGB")
-        x, y, w, h = best_face.bbox
-        padding = int(max(w, h) * 0.2)
-        thumb = img_pil.crop((
-            max(0, x - padding), max(0, y - padding),
-            min(img_pil.width, x + w + padding), min(img_pil.height, y + h + padding),
-        )).resize((200, 200))
+        if best_face is not None:
+            x, y, w, h = best_face.bbox
+            padding = int(max(w, h) * 0.2)
+            thumb = img_pil.crop((
+                max(0, x - padding), max(0, y - padding),
+                min(img_pil.width, x + w + padding),
+                min(img_pil.height, y + h + padding),
+            )).resize((200, 200))
+        else:
+            # Unknown-face crops are already padded squares; reuse directly.
+            thumb = img_pil.resize((200, 200))
         tmp_thumb = os.path.join(settings.persons_path, f"{person_id}_tmp.jpg")
         thumb.save(tmp_thumb, "JPEG")
         emb_id = db.add_person_embedding(person_id, emb_bytes, None)
@@ -1281,6 +1317,12 @@ async def get_event_faces(event_id: int):
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
     faces = json.loads(event.face_data) if event.face_data else []
+    if any(f.get("person_id") is not None for f in faces):
+        names = {p["id"]: p["name"] for p in db.get_persons()}
+        for face in faces:
+            person_id = face.get("person_id")
+            if person_id in names:
+                face["name"] = names[person_id]
     return {
         "event_id": event_id,
         "faces_detected": event.faces_detected or 0,
@@ -1294,10 +1336,12 @@ async def update_face_recognition_settings(request: Request):
     try:
         data = await request.json()
         was_disabled = not settings.face_recognition_enabled
+        model_changed = False
 
         if "enabled" in data:
             settings.face_recognition_enabled = bool(data["enabled"])
         if "model" in data and data["model"] in ("buffalo_sc", "buffalo_s", "buffalo_l"):
+            model_changed = settings.face_recognition_model != data["model"]
             settings.face_recognition_model = data["model"]
         if "threshold" in data:
             threshold = float(data["threshold"])
@@ -1306,8 +1350,14 @@ async def update_face_recognition_settings(request: Request):
 
         settings.save_to_file()
 
-        # Kick off model loading if just enabled
-        if settings.face_recognition_enabled and (was_disabled or not face_recognition_service.is_ready()):
+        # Kick off model loading if enabled, missing, switched, or last load failed
+        load_error = face_recognition_service.load_error()
+        if settings.face_recognition_enabled and (
+            was_disabled
+            or model_changed
+            or not face_recognition_service.is_ready()
+            or (isinstance(load_error, str) and bool(load_error))
+        ):
             asyncio.create_task(face_recognition_service.initialize())
 
         return {"success": True, "message": "Face recognition settings updated"}

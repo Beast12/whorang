@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.174] - 2026-12-21
+
+### Improved
+- **Face recognition accuracy** — adding a sample from a photo with multiple faces now picks the face matching that person's existing samples; new persons use the largest/clearest face, and tiny or blurry uploads are rejected with a clear message.
+- **Live model switching** — changing the InsightFace model in Settings now reloads it immediately instead of silently keeping the previous model. Failed reloads keep the previous model active and show the error in Settings.
+- **Faster matching** — cached embeddings are pre-normalized and matched with a vectorized cosine pass.
+- **Unrecognised crop assignment** — face crops now store the original ring-time embedding and reuse it when assigning, instead of re-analysing the downscaled crop. Face results include `person_id`, and renames update historical overlays.
+- **Cleanup** — deleting a person/events now cascades to embeddings and face crops and removes crop files from disk.
+
 ## [1.0.173] - 2026-12-21
 
 ### Added

@@ -162,3 +162,109 @@ def test_save_face_crop_uses_event_idx_naming(tmp_path):
     with patch('src.face_recognition_service.settings', mock_settings):
         path = svc.save_face_crop(img_path, (0, 0, 100, 100), event_id=7, face_idx=2)
     assert path.endswith("7_2.jpg")
+
+
+def test_identify_faces_handles_zero_embedding_as_unknown():
+    import numpy as np
+    from src.face_recognition_service import FaceResult
+    svc = make_service_with_cache([(1, 10, "Alice", [1.0, 0.0, 0.0])])
+    mock_settings = MagicMock()
+    mock_settings.face_recognition_threshold = 0.45
+    face = FaceResult(bbox=(0, 0, 50, 50), embedding=np.zeros(3), det_score=0.99)
+    with patch('src.face_recognition_service.settings', mock_settings):
+        results = svc.identify_faces([face])
+    assert results[0].name == "Unknown"
+    assert results[0].person_id is None
+
+
+@pytest.mark.asyncio
+async def test_initialize_reloads_when_model_changes():
+    from src.face_recognition_service import FaceRecognitionService
+
+    svc = FaceRecognitionService()
+    calls = []
+
+    def fake_load(model_name):
+        calls.append(model_name)
+        svc._model = object()
+
+    svc._load_model = fake_load
+    mock_settings = MagicMock()
+    mock_settings.face_recognition_model = "buffalo_sc"
+    mock_db = MagicMock()
+    mock_db.get_all_embeddings.return_value = []
+
+    with patch('src.face_recognition_service.settings', mock_settings), \
+         patch('src.face_recognition_service.db', mock_db):
+        await svc.initialize()
+        assert calls == ["buffalo_sc"]
+        assert svc.is_ready()
+        assert svc.get_status()["loaded_model"] == "buffalo_sc"
+
+        await svc.initialize()
+        assert calls == ["buffalo_sc"]
+
+        mock_settings.face_recognition_model = "buffalo_l"
+        await svc.initialize()
+        assert calls == ["buffalo_sc", "buffalo_l"]
+        assert svc.get_status()["loaded_model"] == "buffalo_l"
+
+
+@pytest.mark.asyncio
+async def test_initialize_keeps_previous_model_on_reload_failure():
+    from src.face_recognition_service import FaceRecognitionService
+
+    svc = FaceRecognitionService()
+    old_model = object()
+
+    def fake_load(model_name):
+        if model_name == "buffalo_sc":
+            svc._model = old_model
+            return
+        raise RuntimeError("model download failed")
+
+    svc._load_model = fake_load
+    mock_settings = MagicMock()
+    mock_settings.face_recognition_model = "buffalo_sc"
+    mock_db = MagicMock()
+    mock_db.get_all_embeddings.return_value = []
+
+    with patch('src.face_recognition_service.settings', mock_settings), \
+         patch('src.face_recognition_service.db', mock_db):
+        await svc.initialize()
+        mock_settings.face_recognition_model = "buffalo_l"
+        await svc.initialize()
+
+    status = svc.get_status()
+    assert svc.is_ready()
+    assert svc._model is old_model
+    assert status["loaded_model"] == "buffalo_sc"
+    assert "model download failed" in status["error"]
+    assert status["loading"] is False
+
+
+def test_pick_face_for_person_prefers_matching_face():
+    from src.face_recognition_service import FaceResult, pick_face_for_person
+    stranger = FaceResult(bbox=(0, 0, 120, 120), embedding=[0.0, 1.0, 0.0], det_score=0.99)
+    alice = FaceResult(bbox=(0, 0, 50, 50), embedding=[1.0, 0.0, 0.0], det_score=0.80)
+
+    picked = pick_face_for_person([stranger, alice], [[1.0, 0.0, 0.0]])
+    assert picked is alice
+
+    picked_without_samples = pick_face_for_person([stranger, alice], [])
+    assert picked_without_samples is stranger
+
+
+def test_is_usable_face_rejects_tiny_and_low_confidence():
+    from src.face_recognition_service import FaceResult, is_usable_face
+    assert is_usable_face(FaceResult((0, 0, 64, 64), None, 0.9))
+    assert not is_usable_face(FaceResult((0, 0, 16, 16), None, 0.9))
+    assert not is_usable_face(FaceResult((0, 0, 64, 64), None, 0.2))
+
+
+def test_embedding_serialization_roundtrip():
+    import numpy as np
+    from src.face_recognition_service import load_embedding, serialize_embedding
+    original = np.array([0.25, -0.5, 0.75], dtype="float32")
+    restored = load_embedding(serialize_embedding(original))
+    assert np.array_equal(restored, original)

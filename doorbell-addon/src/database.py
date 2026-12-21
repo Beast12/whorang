@@ -47,6 +47,8 @@ class DatabaseManager:
         """Initialize the database with required tables."""
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
 
+        # Keep foreign keys off here so the table-rebuild migration below does
+        # not cascade-delete rows it has just moved.
         with sqlite3.connect(self.db_path) as conn:
             # ── Core events table ───────────────────────────────────────────
             conn.execute(
@@ -118,11 +120,17 @@ class DatabaseManager:
                     event_id INTEGER NOT NULL
                         REFERENCES doorbell_events(id) ON DELETE CASCADE,
                     image_path TEXT NOT NULL,
+                    embedding BLOB,
                     dismissed BOOLEAN NOT NULL DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            try:
+                conn.execute("ALTER TABLE face_crops ADD COLUMN embedding BLOB")
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_face_crops_dismissed "
                 "ON face_crops (dismissed)"
@@ -138,6 +146,12 @@ class DatabaseManager:
             ]
             if "embedding" in existing_cols:
                 self._migrate_remove_embedding_column(conn)
+
+    def _connect(self) -> sqlite3.Connection:
+        """Open a connection with foreign-key cascades enabled."""
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
 
     def _migrate_remove_embedding_column(self, conn: sqlite3.Connection) -> None:
         """Move embeddings from known_persons into person_embeddings, then drop the column.
@@ -193,7 +207,7 @@ class DatabaseManager:
         # CURRENT_TIMESTAMP — SQLite generates that in UTC, which every
         # reader (web UI, retention, HA sensors) treats as naive local time.
         now = datetime.now()
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO doorbell_events
                    (timestamp, image_path, ai_message, weather_condition, weather_temperature,
@@ -219,7 +233,7 @@ class DatabaseManager:
 
     def add_person(self, name: str) -> int:
         """Add a known person. Returns new person id."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
                 "INSERT INTO known_persons (name, created_at) VALUES (?, ?)",
                 (name, datetime.now().isoformat()),
@@ -230,7 +244,7 @@ class DatabaseManager:
 
     def get_persons(self) -> List[dict]:
         """Get all known persons."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 "SELECT id, name, thumbnail_path, created_at FROM known_persons ORDER BY name"
@@ -239,7 +253,7 @@ class DatabaseManager:
 
     def get_person(self, person_id: int) -> Optional[dict]:
         """Get a single person by ID."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 "SELECT id, name, thumbnail_path, created_at FROM known_persons WHERE id = ?",
@@ -250,7 +264,7 @@ class DatabaseManager:
 
     def update_person_thumbnail(self, person_id: int, path: Optional[str]) -> None:
         """Update thumbnail path for a person (pass None to clear avatar)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "UPDATE known_persons SET thumbnail_path = ? WHERE id = ?",
                 (path, person_id),
@@ -259,7 +273,7 @@ class DatabaseManager:
 
     def delete_person(self, person_id: int) -> bool:
         """Delete a known person. Returns True if deleted."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             deleted = conn.execute(
                 "DELETE FROM known_persons WHERE id = ?", (person_id,)
             ).rowcount
@@ -268,7 +282,7 @@ class DatabaseManager:
 
     def rename_person(self, person_id: int, name: str) -> bool:
         """Rename a known person. Returns True if found."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             updated = conn.execute(
                 "UPDATE known_persons SET name = ? WHERE id = ?",
                 (name, person_id),
@@ -282,7 +296,7 @@ class DatabaseManager:
         self, person_id: int, embedding_bytes: bytes, thumbnail_path: Optional[str]
     ) -> int:
         """Insert a face embedding for a person. Returns new embedding id."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
                 "INSERT INTO person_embeddings (person_id, embedding, thumbnail_path, created_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -294,7 +308,7 @@ class DatabaseManager:
 
     def update_person_embedding_thumbnail(self, emb_id: int, thumbnail_path: Optional[str]) -> None:
         """Set the thumbnail path for a person_embeddings row (pass None to clear)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "UPDATE person_embeddings SET thumbnail_path = ? WHERE id = ?",
                 (thumbnail_path, emb_id),
@@ -303,7 +317,7 @@ class DatabaseManager:
 
     def delete_person_embedding(self, emb_id: int) -> bool:
         """Delete one embedding. Returns True if deleted."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             deleted = conn.execute(
                 "DELETE FROM person_embeddings WHERE id = ?", (emb_id,)
             ).rowcount
@@ -312,7 +326,7 @@ class DatabaseManager:
 
     def get_person_embeddings(self, person_id: int) -> List[dict]:
         """Get all embeddings for a person, ordered by id ASC."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 "SELECT id, person_id, thumbnail_path, created_at "
@@ -323,7 +337,7 @@ class DatabaseManager:
 
     def get_all_embeddings(self) -> List[dict]:
         """Get all embeddings with their person name (for cache rebuild)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 "SELECT pe.id, pe.person_id, kp.name, pe.embedding "
@@ -332,14 +346,30 @@ class DatabaseManager:
             )
             return [dict(row) for row in cursor.fetchall()]
 
+    def get_person_embedding_vectors(self, person_id: int) -> List[bytes]:
+        """Get raw serialized embeddings for a person (for sample matching)."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "SELECT embedding FROM person_embeddings "
+                "WHERE person_id = ? ORDER BY id ASC",
+                (person_id,),
+            )
+            return [row[0] for row in cursor.fetchall()]
+
     # ── Face crops inbox ───────────────────────────────────────────────────────
 
-    def add_face_crop(self, event_id: int, image_path: str) -> int:
+    def add_face_crop(
+        self,
+        event_id: int,
+        image_path: str,
+        embedding: Optional[bytes] = None,
+    ) -> int:
         """Insert an unrecognised face crop. Returns new crop id."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
-                "INSERT INTO face_crops (event_id, image_path, created_at) VALUES (?, ?, ?)",
-                (event_id, image_path, datetime.now().isoformat()),
+                "INSERT INTO face_crops "
+                "(event_id, image_path, embedding, created_at) VALUES (?, ?, ?, ?)",
+                (event_id, image_path, embedding, datetime.now().isoformat()),
             )
             conn.commit()
             assert cursor.lastrowid is not None
@@ -347,7 +377,7 @@ class DatabaseManager:
 
     def dismiss_face_crop(self, crop_id: int) -> bool:
         """Mark a face crop as dismissed. Returns True if found and updated."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             updated = conn.execute(
                 "UPDATE face_crops SET dismissed = 1 WHERE id = ?", (crop_id,)
             ).rowcount
@@ -356,7 +386,7 @@ class DatabaseManager:
 
     def get_face_crops(self, dismissed: bool = False) -> List[dict]:
         """Get face crops with event timestamp (JOIN doorbell_events)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 "SELECT fc.id, fc.event_id, fc.image_path, fc.dismissed, "
@@ -370,12 +400,12 @@ class DatabaseManager:
             return [dict(row) for row in cursor.fetchall()]
 
     def get_face_crop(self, crop_id: int) -> Optional[dict]:
-        """Get a single face crop by id."""
-        with sqlite3.connect(self.db_path) as conn:
+        """Get a single face crop by id (includes stored embedding if any)."""
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
-                "SELECT fc.id, fc.event_id, fc.image_path, fc.dismissed, "
-                "fc.created_at, de.timestamp as event_timestamp "
+                "SELECT fc.id, fc.event_id, fc.image_path, fc.embedding, "
+                "fc.dismissed, fc.created_at, de.timestamp as event_timestamp "
                 "FROM face_crops fc "
                 "JOIN doorbell_events de ON fc.event_id = de.id "
                 "WHERE fc.id = ?",
@@ -386,7 +416,7 @@ class DatabaseManager:
 
     def get_face_crop_count(self, dismissed: bool = False) -> int:
         """Return count of face crops matching dismissed flag."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM face_crops WHERE dismissed = ?",
                 (1 if dismissed else 0,),
@@ -396,7 +426,7 @@ class DatabaseManager:
         self, limit: int = 100, offset: int = 0
     ) -> List[DoorbellEvent]:
         """Get doorbell events with pagination."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 f"SELECT {_EVENT_COLUMNS} FROM doorbell_events"
@@ -407,7 +437,7 @@ class DatabaseManager:
 
     def get_doorbell_event(self, event_id: int) -> Optional[DoorbellEvent]:
         """Get a single doorbell event by ID."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 f"SELECT {_EVENT_COLUMNS} FROM doorbell_events WHERE id = ?",
@@ -418,7 +448,7 @@ class DatabaseManager:
 
     def get_event_count(self) -> int:
         """Return total number of doorbell events (fast COUNT query)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM doorbell_events"
             ).fetchone()[0]
@@ -426,7 +456,7 @@ class DatabaseManager:
     def get_today_event_count(self) -> int:
         """Return number of doorbell events recorded today (since midnight local time)."""
         today_midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM doorbell_events WHERE timestamp >= ?",
                 (today_midnight.strftime('%Y-%m-%d %H:%M:%S'),),
@@ -434,7 +464,7 @@ class DatabaseManager:
 
     def get_last_event(self) -> Optional[DoorbellEvent]:
         """Return the most recent doorbell event."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 f"SELECT {_EVENT_COLUMNS} FROM doorbell_events"
@@ -445,7 +475,7 @@ class DatabaseManager:
 
     def update_event_comment(self, event_id: int, comment: Optional[str]) -> None:
         """Update the comment/ai_message for an event."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "UPDATE doorbell_events SET ai_message = ? WHERE id = ?",
                 (comment, event_id),
@@ -456,12 +486,20 @@ class DatabaseManager:
         """Clean up old events based on retention policy. Returns deleted count."""
         cutoff_date = datetime.now() - timedelta(days=settings.retention_days)
 
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
                 "SELECT image_path FROM doorbell_events WHERE timestamp < ?",
                 (cutoff_date.isoformat(),),
             )
             image_paths = [row[0] for row in cursor.fetchall()]
+            crop_paths = [
+                row[0] for row in conn.execute(
+                    "SELECT fc.image_path FROM face_crops fc "
+                    "JOIN doorbell_events de ON fc.event_id = de.id "
+                    "WHERE de.timestamp < ?",
+                    (cutoff_date.isoformat(),),
+                ).fetchall()
+            ]
 
             deleted_count = conn.execute(
                 "DELETE FROM doorbell_events WHERE timestamp < ?",
@@ -469,7 +507,7 @@ class DatabaseManager:
             ).rowcount
             conn.commit()
 
-        _delete_image_files(image_paths)
+        _delete_image_files(image_paths + crop_paths)
         return deleted_count
 
     def delete_events(self, event_ids: List[int]) -> int:
@@ -478,12 +516,19 @@ class DatabaseManager:
             return 0
 
         placeholders = ",".join("?" * len(event_ids))
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute(
                 f"SELECT image_path FROM doorbell_events WHERE id IN ({placeholders})",
                 event_ids,
             )
             image_paths = [row[0] for row in cursor.fetchall()]
+            crop_paths = [
+                row[0] for row in conn.execute(
+                    f"SELECT image_path FROM face_crops "
+                    f"WHERE event_id IN ({placeholders})",
+                    event_ids,
+                ).fetchall()
+            ]
 
             deleted_count = conn.execute(
                 f"DELETE FROM doorbell_events WHERE id IN ({placeholders})",
@@ -491,7 +536,7 @@ class DatabaseManager:
             ).rowcount
             conn.commit()
 
-        _delete_image_files(image_paths)
+        _delete_image_files(image_paths + crop_paths)
         return deleted_count
 
 

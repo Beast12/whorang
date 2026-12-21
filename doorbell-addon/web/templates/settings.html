@@ -587,10 +587,17 @@ async function updateFrStatus() {
         const resp = await fetch('api/face-recognition/status');
         const data = await resp.json();
         const badge = document.getElementById('fr-status-badge');
+        badge.title = '';
         if (!data.enabled) {
             badge.className = 'badge bg-secondary'; badge.textContent = 'Disabled';
-        } else if (data.model_loaded) {
+        } else if (data.model_loaded && !data.model_error) {
             badge.className = 'badge bg-success'; badge.textContent = 'Ready';
+        } else if (data.model_error) {
+            badge.className = 'badge bg-danger';
+            badge.textContent = data.model_loaded ? 'Error (using previous model)' : 'Error';
+            badge.title = data.model_error;
+        } else if (data.model_loading) {
+            badge.className = 'badge bg-warning'; badge.textContent = 'Loading…';
         } else {
             badge.className = 'badge bg-warning'; badge.textContent = 'Loading…';
         }
@@ -609,6 +616,7 @@ async function saveFrSettings() {
         });
         if (response.ok) {
             alert('Face recognition settings saved!');
+            updateFrStatus();
             setTimeout(updateFrStatus, 3000);
         } else {
             const error = await response.json();
