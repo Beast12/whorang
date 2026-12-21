@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.180] - 2026-12-21
+
+### Fixed
+- **Slow notify services timing out** — WhoRang's HA API client used a 10-second timeout for every call, so cloud-backed services like `notify.google_assistant_sdk` (which can take ~15 seconds) were logged as failures even when Home Assistant delivered them. Notification calls now allow 30 seconds; ring notifications remain background-dispatched and do not delay the pipeline.
+
 ## [1.0.179] - 2026-12-21
 
 ### Changed

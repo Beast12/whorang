@@ -65,12 +65,17 @@ class HomeAssistantAPI:
             "Authorization": f"Bearer {settings.ha_token or ''}",
         }
 
-    async def _post(self, path: str, json: Optional[Dict] = None) -> Optional[httpx.Response]:
+    async def _post(
+        self,
+        path: str,
+        json: Optional[Dict] = None,
+        timeout: float = 10.0,
+    ) -> Optional[httpx.Response]:
         """POST to the HA API, returning the response or None on error."""
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.base_url}{path}", headers=self._auth_headers(), json=json or {}, timeout=10.0
+                    f"{self.base_url}{path}", headers=self._auth_headers(), json=json or {}, timeout=timeout
                 )
                 response.raise_for_status()
                 return response
@@ -213,7 +218,11 @@ class HomeAssistantAPI:
                     "ttl": 0,
                     "priority": "high",
                 }
-        return await self._post(f"/services/notify/{suffix}", payload) is not None
+        # Cloud-backed notify services (e.g. google_assistant_sdk) can take
+        # longer than the default 10s timeout to respond.
+        return await self._post(
+            f"/services/notify/{suffix}", payload, timeout=30.0
+        ) is not None
 
 
 class NotificationManager:

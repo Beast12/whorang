@@ -125,6 +125,7 @@ async def test_notify_prefix_stripped_from_path(ha_api):
         )
     path, _ = mock_post.call_args[0]
     assert path == "/services/notify/pushover"
+    assert mock_post.call_args.kwargs["timeout"] == 30.0
 
 
 # ── NotificationManager.notify_doorbell_ring ───────────────────────────────

@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     ha_access_token: Optional[str] = os.getenv("HA_ACCESS_TOKEN")
 
     # Application settings
-    app_version: ClassVar[str] = "1.0.179"
+    app_version: ClassVar[str] = "1.0.180"
     time_zone: Optional[str] = os.getenv("TZ")
     debug: bool = os.getenv("DEBUG", "true").lower() == "true"
 
