@@ -179,3 +179,113 @@ def test_assign_face_crop_reuses_stored_embedding(client, tmp_path):
     assert resp.status_code == 200
     client._mock_frs.analyze_image.assert_not_called()
     assert client._mock_db.add_person_embedding.call_args[0][1] == emb_bytes
+
+
+def test_batch_dismiss_face_crops(client):
+    client._mock_db.dismiss_face_crops.return_value = 2
+    resp = client.post(
+        "/api/face-crops/batch",
+        json={"action": "dismiss", "crop_ids": [1, 2, 2]},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["updated"] == 2
+    client._mock_db.dismiss_face_crops.assert_called_once_with([1, 2])
+
+
+def test_batch_dismiss_requires_crop_ids(client):
+    resp = client.post("/api/face-crops/batch", json={"action": "dismiss", "crop_ids": []})
+    assert resp.status_code == 422
+
+
+def _mock_image_for_assign():
+    mock_img = MagicMock()
+    mock_img.width = 200
+    mock_img.height = 200
+    mock_img.resize.return_value = mock_img
+    mock_img.convert.return_value = mock_img
+    return mock_img
+
+
+def test_batch_assign_to_existing_person(client, tmp_path):
+    import numpy as np
+    from unittest.mock import patch as _patch
+    from src.face_recognition_service import serialize_embedding
+
+    emb = serialize_embedding(np.array([0.1, 0.2, 0.3], dtype="float32"))
+    crops = {}
+    for cid in (1, 2):
+        crop_file = tmp_path / "face_crops" / f"{cid}.jpg"
+        crop_file.parent.mkdir(parents=True, exist_ok=True)
+        crop_file.write_bytes(b"fake-image")
+        crops[cid] = {
+            "id": cid, "event_id": 5, "image_path": str(crop_file),
+            "embedding": emb, "dismissed": 0,
+            "created_at": "2026-01-01", "event_timestamp": "2026-01-01",
+        }
+    client._mock_db.get_face_crop.side_effect = lambda cid: crops.get(cid)
+    client._mock_db.get_person.return_value = {
+        "id": 2, "name": "Alice", "thumbnail_path": None
+    }
+    client._mock_db.add_person_embedding.side_effect = [10, 11]
+    mock_img = _mock_image_for_assign()
+
+    with _patch("PIL.ImageOps.exif_transpose", return_value=mock_img), \
+         _patch("PIL.Image.open", return_value=mock_img), \
+         _patch("src.app.os.rename"):
+        resp = client.post(
+            "/api/face-crops/batch",
+            json={"action": "assign", "crop_ids": [1, 2], "person_id": 2},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["updated"] == 2
+    assert data["person_id"] == 2
+    assert data["embedding_ids"] == [10, 11]
+    assert client._mock_db.add_person_embedding.call_count == 2
+    assert [c.args[0] for c in client._mock_db.dismiss_face_crop.call_args_list] == [1, 2]
+    client._mock_frs.refresh_embeddings_cache.assert_called_once()
+
+
+def test_batch_assign_creates_new_person_once(client, tmp_path):
+    import numpy as np
+    from unittest.mock import patch as _patch
+    from src.face_recognition_service import serialize_embedding
+
+    emb = serialize_embedding(np.array([0.1, 0.2, 0.3], dtype="float32"))
+    crops = {}
+    for cid in (1, 2):
+        crop_file = tmp_path / "face_crops" / f"{cid}.jpg"
+        crop_file.parent.mkdir(parents=True, exist_ok=True)
+        crop_file.write_bytes(b"fake-image")
+        crops[cid] = {
+            "id": cid, "event_id": 5, "image_path": str(crop_file),
+            "embedding": emb, "dismissed": 0,
+            "created_at": "2026-01-01", "event_timestamp": "2026-01-01",
+        }
+    client._mock_db.get_face_crop.side_effect = lambda cid: crops.get(cid)
+    client._mock_db.add_person.return_value = 9
+    client._mock_db.get_person.return_value = {
+        "id": 9, "name": "Bob", "thumbnail_path": None
+    }
+    client._mock_db.add_person_embedding.side_effect = [20, 21]
+    mock_img = _mock_image_for_assign()
+
+    with _patch("PIL.ImageOps.exif_transpose", return_value=mock_img), \
+         _patch("PIL.Image.open", return_value=mock_img), \
+         _patch("src.app.os.rename"):
+        resp = client.post(
+            "/api/face-crops/batch",
+            json={"action": "assign", "crop_ids": [1, 2], "name": "Bob"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["person_id"] == 9
+    client._mock_db.add_person.assert_called_once_with("Bob")
+    assert client._mock_db.add_person_embedding.call_count == 2
+
+
+def test_batch_assign_requires_exactly_one_target(client):
+    resp = client.post(
+        "/api/face-crops/batch",
+        json={"action": "assign", "crop_ids": [1], "person_id": 2, "name": "Alice"},
+    )
+    assert resp.status_code == 422

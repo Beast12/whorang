@@ -419,3 +419,13 @@ def test_get_person_embedding_vectors(tmp_path):
     emb = _make_embedding_bytes()
     mgr.add_person_embedding(pid, emb, None)
     assert mgr.get_person_embedding_vectors(pid) == [emb]
+
+
+def test_dismiss_face_crops_bulk(tmp_path):
+    mgr = make_db(tmp_path)
+    event = mgr.add_doorbell_event(image_path="/img/test.jpg")
+    c1 = mgr.add_face_crop(event.id, "/face_crops/1.jpg")
+    c2 = mgr.add_face_crop(event.id, "/face_crops/2.jpg")
+    assert mgr.dismiss_face_crops([c1, c2, 999]) == 2
+    assert mgr.get_face_crop_count(dismissed=False) == 0
+    assert mgr.get_face_crop_count(dismissed=True) == 2

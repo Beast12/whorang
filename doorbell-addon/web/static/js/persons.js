@@ -292,7 +292,9 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
     // ── Unrecognised crops tab ─────────────────────────────────────────────
-    var selectedCropId = null;
+    var selectedCropIds = new Set();
+    var currentCropIds = [];
+    var batchInFlight = false;
     var EMPTY_CROPS_HTML = '<p style="color:#666;font-size:13px;grid-column:1/-1">No unrecognised faces — great!</p>';
 
     function goToUnrecognisedTab() {
@@ -306,96 +308,149 @@ document.addEventListener('DOMContentLoaded', function () {
             .catch(function () {});
     }
 
+    function updateSelectionUI() {
+        var count = selectedCropIds.size;
+        var panel = document.getElementById('crop-action-panel');
+        if (panel) panel.style.display = count > 0 ? '' : 'none';
+        var title = document.getElementById('crop-action-title');
+        if (title) {
+            title.textContent = count === 1
+                ? 'Assign this face to:'
+                : 'Assign ' + count + ' selected faces to:';
+        }
+        var countEl = document.getElementById('crop-selected-count');
+        if (countEl) countEl.textContent = count + ' selected';
+        var clearBtn = document.getElementById('crop-clear-selection-btn');
+        if (clearBtn) clearBtn.style.display = count > 0 ? '' : 'none';
+        var selectAll = document.getElementById('crop-select-all');
+        if (selectAll) {
+            selectAll.checked = count > 0 && count === currentCropIds.length;
+            selectAll.indeterminate = count > 0 && count < currentCropIds.length;
+            selectAll.disabled = currentCropIds.length === 0;
+        }
+    }
+
+    function setCropCardSelected(cropId, selected) {
+        var el = document.getElementById('crop-' + cropId);
+        if (!el) return;
+        el.style.border = selected ? '2px solid #38bdf8' : '1px solid #333';
+        var check = el.querySelector('.crop-check');
+        if (check) {
+            check.style.background = selected ? '#38bdf8' : 'rgba(0,0,0,.55)';
+            check.style.color = selected ? '#111' : 'transparent';
+        }
+    }
+
+    function toggleCropSelection(cropId) {
+        if (selectedCropIds.has(cropId)) selectedCropIds.delete(cropId);
+        else selectedCropIds.add(cropId);
+        setCropCardSelected(cropId, selectedCropIds.has(cropId));
+        updateSelectionUI();
+    }
+
+    window.toggleSelectAllCrops = function (checked) {
+        selectedCropIds.clear();
+        if (checked) {
+            currentCropIds.forEach(function (id) { selectedCropIds.add(id); });
+        }
+        currentCropIds.forEach(function (id) { setCropCardSelected(id, checked); });
+        updateSelectionUI();
+    };
+
+    window.clearCropSelection = function () {
+        selectedCropIds.clear();
+        currentCropIds.forEach(function (id) { setCropCardSelected(id, false); });
+        updateSelectionUI();
+    };
+
     function renderCrops(crops) {
         var grid = document.getElementById('crops-grid');
+        var toolbar = document.getElementById('crop-toolbar');
         var panel = document.getElementById('crop-action-panel');
         if (!grid) return;
         grid.innerHTML = '';
+        currentCropIds = [];
+        selectedCropIds.clear();
         if (crops.length === 0) {
             grid.innerHTML = EMPTY_CROPS_HTML;
+            if (toolbar) toolbar.style.display = 'none';
             if (panel) panel.style.display = 'none';
+            updateSelectionUI();
             return;
         }
+        if (toolbar) toolbar.style.display = 'flex';
         crops.forEach(function (crop) {
+            currentCropIds.push(crop.id);
             var div = document.createElement('div');
-            div.style.cssText = 'background:#1c1c1f;border-radius:8px;border:1px solid #333;overflow:hidden;cursor:pointer';
+            div.style.cssText = 'background:#1c1c1f;border-radius:8px;border:1px solid #333;overflow:hidden;cursor:pointer;position:relative';
             div.id = 'crop-' + crop.id;
             var ts = (crop.event_timestamp || crop.created_at || '').slice(0, 16).replace('T', ' ');
             div.innerHTML =
+                '<div class="crop-check" style="position:absolute;top:6px;right:6px;width:22px;height:22px;' +
+                'border-radius:50%;border:2px solid #38bdf8;background:rgba(0,0,0,.55);color:transparent;' +
+                'display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;' +
+                'box-sizing:border-box;pointer-events:none">✓</div>' +
                 '<img src="' + crop.image_path + '" style="width:100%;aspect-ratio:1;object-fit:cover;display:block" ' +
                 'onerror="this.style.background=\'#333\'">' +
                 '<div style="padding:4px 6px;font-size:10px;color:#888">' + ts + '</div>';
-            div.addEventListener('click', function () { selectCrop(crop.id); });
+            div.addEventListener('click', function () { toggleCropSelection(crop.id); });
             grid.appendChild(div);
         });
+        updateSelectionUI();
     }
 
-    function selectCrop(cropId) {
-        // Highlight selected
-        document.querySelectorAll('[id^=crop-]').forEach(function (el) {
-            el.style.border = '1px solid #333';
-        });
-        var el = document.getElementById('crop-' + cropId);
-        if (el) el.style.border = '2px solid #38bdf8';
-        selectedCropId = cropId;
-        var panel = document.getElementById('crop-action-panel');
-        if (panel) panel.style.display = '';
+    function submitCropBatch(payload) {
+        if (batchInFlight || selectedCropIds.size === 0) return;
+        batchInFlight = true;
+        payload.crop_ids = Array.from(selectedCropIds);
+        fetch('api/face-crops/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+            .then(function (r) {
+                return r.json().then(function (data) {
+                    if (!r.ok) throw new Error(data.detail || 'Unknown error');
+                    return data;
+                });
+            })
+            .then(function (data) {
+                batchInFlight = false;
+                var errors = data.errors || [];
+                if (data.updated > 0) {
+                    if (errors.length) {
+                        alert('Updated ' + data.updated + ' face(s), but ' + errors.length +
+                              ' failed: ' + (errors[0].error || 'Unknown error'));
+                    }
+                    goToUnrecognisedTab();
+                } else if (errors.length) {
+                    alert('Error: ' + (errors[0].error || 'Unknown error'));
+                } else {
+                    goToUnrecognisedTab();
+                }
+            })
+            .catch(function (e) {
+                batchInFlight = false;
+                alert('Error: ' + e.message);
+            });
     }
 
     window.assignCropToPerson = function (personId) {
-        if (!selectedCropId) return;
-        fetch('api/face-crops/' + selectedCropId + '/assign', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ person_id: personId }),
-        })
-            .then(function (r) {
-                if (r.ok) goToUnrecognisedTab();
-                else r.json().then(function (d) { alert('Error: ' + (d.detail || 'Unknown')); });
-            });
+        if (selectedCropIds.size === 0) return;
+        submitCropBatch({ action: 'assign', person_id: personId });
     };
 
     window.assignCropNewPerson = function () {
         var name = (document.getElementById('new-crop-name') || {}).value || '';
         name = name.trim();
-        if (!name || !selectedCropId) return;
-        fetch('api/face-crops/' + selectedCropId + '/assign', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name }),
-        })
-            .then(function (r) {
-                if (r.ok) goToUnrecognisedTab();
-                else r.json().then(function (d) { alert('Error: ' + (d.detail || 'Unknown')); });
-            });
+        if (!name || selectedCropIds.size === 0) return;
+        submitCropBatch({ action: 'assign', name: name });
     };
 
     window.dismissCrop = function () {
-        if (!selectedCropId) return;
-        var cropId = selectedCropId;
-        fetch('api/face-crops/' + cropId + '/dismiss', { method: 'POST' })
-            .then(function (r) {
-                if (!r.ok) return;
-                // Remove the card without a full page reload
-                var el = document.getElementById('crop-' + cropId);
-                if (el) el.remove();
-                selectedCropId = null;
-                var panel = document.getElementById('crop-action-panel');
-                if (panel) panel.style.display = 'none';
-                // Update the tab badge
-                var badge = document.getElementById('unrecognised-tab-badge');
-                if (badge) badge.textContent = Math.max(0, parseInt(badge.textContent || '0', 10) - 1);
-                var navBadge = document.getElementById('unrecognised-count');
-                if (navBadge) {
-                    var n = Math.max(0, parseInt(navBadge.textContent || '0', 10) - 1);
-                    navBadge.textContent = n;
-                    navBadge.style.display = n > 0 ? 'inline-block' : 'none';
-                }
-                // Show empty message if no crops remain
-                var grid = document.getElementById('crops-grid');
-                if (grid && grid.children.length === 0) {
-                    grid.innerHTML = EMPTY_CROPS_HTML;
-                }
-            });
+        if (selectedCropIds.size === 0) return;
+        var count = selectedCropIds.size;
+        if (!confirm('Dismiss ' + count + ' selected face' + (count === 1 ? '' : 's') + '?')) return;
+        submitCropBatch({ action: 'dismiss' });
     };
 });

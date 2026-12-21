@@ -384,6 +384,20 @@ class DatabaseManager:
             conn.commit()
         return updated > 0
 
+    def dismiss_face_crops(self, crop_ids: List[int]) -> int:
+        """Dismiss multiple face crops. Returns number newly dismissed."""
+        if not crop_ids:
+            return 0
+        placeholders = ",".join("?" * len(crop_ids))
+        with self._connect() as conn:
+            updated = conn.execute(
+                f"UPDATE face_crops SET dismissed = 1 "
+                f"WHERE id IN ({placeholders}) AND dismissed = 0",
+                crop_ids,
+            ).rowcount
+            conn.commit()
+        return updated
+
     def get_face_crops(self, dismissed: bool = False) -> List[dict]:
         """Get face crops with event timestamp (JOIN doorbell_events)."""
         with self._connect() as conn:

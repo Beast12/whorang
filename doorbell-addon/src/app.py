@@ -1220,6 +1220,146 @@ async def dismiss_face_crop(crop_id: int):
     db.dismiss_face_crop(crop_id)
 
 
+async def _add_crop_embedding_to_person(crop: dict, person_id: int) -> int:
+    """Store a crop's embedding and thumbnail for an existing person."""
+    stored_embedding = crop.get("embedding")
+    best_face = None
+    emb_bytes = None
+    if stored_embedding:
+        try:
+            load_embedding(stored_embedding)
+            emb_bytes = bytes(stored_embedding)
+        except Exception:
+            emb_bytes = None
+    if emb_bytes is None:
+        faces = await asyncio.to_thread(
+            face_recognition_service.analyze_image, crop["image_path"]
+        )
+        if not faces:
+            raise HTTPException(
+                status_code=422, detail="No face detected in crop image"
+            )
+        best_face = pick_best_face(faces)
+        emb_bytes = serialize_embedding(best_face.embedding)
+
+    os.makedirs(settings.persons_path, exist_ok=True)
+    from PIL import Image, ImageOps
+    img_pil = ImageOps.exif_transpose(
+        Image.open(crop["image_path"])
+    ).convert("RGB")
+    if best_face is not None:
+        x, y, w, h = best_face.bbox
+        padding = int(max(w, h) * 0.2)
+        thumb = img_pil.crop((
+            max(0, x - padding), max(0, y - padding),
+            min(img_pil.width, x + w + padding),
+            min(img_pil.height, y + h + padding),
+        )).resize((200, 200))
+    else:
+        # Unknown-face crops are already padded squares; reuse directly.
+        thumb = img_pil.resize((200, 200))
+    tmp_thumb = os.path.join(settings.persons_path, f"{person_id}_tmp.jpg")
+    thumb.save(tmp_thumb, "JPEG")
+    emb_id = db.add_person_embedding(person_id, emb_bytes, None)
+    final_thumb = os.path.join(settings.persons_path, f"{person_id}_{emb_id}.jpg")
+    os.rename(tmp_thumb, final_thumb)
+    db.update_person_embedding_thumbnail(emb_id, final_thumb)
+    person = db.get_person(person_id)
+    if person and not person.get("thumbnail_path"):
+        db.update_person_thumbnail(person_id, final_thumb)
+    return emb_id
+
+
+def _discard_created_person(person_id: Optional[int]) -> None:
+    if person_id:
+        try:
+            db.delete_person(person_id)
+        except Exception:
+            pass
+
+
+@app.post("/api/face-crops/batch")
+async def batch_face_crops(request: Request):
+    """Assign or dismiss multiple face crops in one request."""
+    data = await request.json()
+    action = data.get("action")
+    raw_ids = data.get("crop_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(status_code=422, detail="crop_ids must be a non-empty list")
+    try:
+        crop_ids = list(dict.fromkeys(int(cid) for cid in raw_ids))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="crop_ids must be integers")
+
+    if action == "dismiss":
+        updated = db.dismiss_face_crops(crop_ids)
+        return {"updated": updated, "errors": []}
+
+    if action != "assign":
+        raise HTTPException(status_code=422, detail="action must be assign or dismiss")
+    if not settings.face_recognition_enabled:
+        raise HTTPException(status_code=503, detail="Face recognition is not enabled")
+
+    has_person_id = "person_id" in data
+    raw_name = data.get("name")
+    name = str(raw_name).strip() if raw_name is not None else ""
+    has_name = bool(name)
+    if has_person_id == has_name:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide exactly one of person_id or name",
+        )
+    created_person_id = None
+    if has_name:
+        created_person_id = db.add_person(name)
+        person_id = created_person_id
+    else:
+        try:
+            person_id = int(data["person_id"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="person_id must be an integer")
+
+    embedding_ids = []
+    errors = []
+    try:
+        for crop_id in crop_ids:
+            crop = db.get_face_crop(crop_id)
+            if not crop:
+                errors.append({"crop_id": crop_id, "error": "Crop not found"})
+                continue
+            try:
+                emb_id = await _add_crop_embedding_to_person(crop, person_id)
+                db.dismiss_face_crop(crop_id)
+                embedding_ids.append(emb_id)
+            except HTTPException as e:
+                errors.append({"crop_id": crop_id, "error": str(e.detail)})
+            except Exception as e:
+                logger.error(
+                    "Error assigning face crop in batch",
+                    crop_id=crop_id,
+                    error=str(e),
+                )
+                errors.append({"crop_id": crop_id, "error": str(e)})
+    except Exception:
+        _discard_created_person(created_person_id)
+        raise
+
+    if created_person_id and not embedding_ids:
+        _discard_created_person(created_person_id)
+        detail = errors[0]["error"] if errors else "No crops assigned"
+        raise HTTPException(status_code=422, detail=detail)
+
+    if embedding_ids:
+        face_recognition_service.refresh_embeddings_cache()
+
+    return {
+        "updated": len(embedding_ids),
+        "person_id": person_id if embedding_ids else None,
+        "embedding_ids": embedding_ids,
+        "errors": errors,
+    }
+
+
 @app.post("/api/face-crops/{crop_id}/assign")
 async def assign_face_crop(crop_id: int, request: Request):
     """Assign a face crop to an existing person or create a new one."""
@@ -1245,67 +1385,19 @@ async def assign_face_crop(crop_id: int, request: Request):
         person_id = int(data["person_id"])
 
     try:
-        stored_embedding = crop.get("embedding")
-        best_face = None
-        emb_bytes = None
-        if stored_embedding:
-            try:
-                load_embedding(stored_embedding)
-                emb_bytes = bytes(stored_embedding)
-            except Exception:
-                emb_bytes = None
-        if emb_bytes is None:
-            faces = await asyncio.to_thread(
-                face_recognition_service.analyze_image, crop["image_path"]
-            )
-            if not faces:
-                if created_person_id:
-                    db.delete_person(created_person_id)
-                raise HTTPException(
-                    status_code=422, detail="No face detected in crop image"
-                )
-            best_face = pick_best_face(faces)
-            emb_bytes = serialize_embedding(best_face.embedding)
-
-        os.makedirs(settings.persons_path, exist_ok=True)
-        from PIL import Image, ImageOps
-        img_pil = ImageOps.exif_transpose(
-            Image.open(crop["image_path"])
-        ).convert("RGB")
-        if best_face is not None:
-            x, y, w, h = best_face.bbox
-            padding = int(max(w, h) * 0.2)
-            thumb = img_pil.crop((
-                max(0, x - padding), max(0, y - padding),
-                min(img_pil.width, x + w + padding),
-                min(img_pil.height, y + h + padding),
-            )).resize((200, 200))
-        else:
-            # Unknown-face crops are already padded squares; reuse directly.
-            thumb = img_pil.resize((200, 200))
-        tmp_thumb = os.path.join(settings.persons_path, f"{person_id}_tmp.jpg")
-        thumb.save(tmp_thumb, "JPEG")
-        emb_id = db.add_person_embedding(person_id, emb_bytes, None)
-        final_thumb = os.path.join(settings.persons_path, f"{person_id}_{emb_id}.jpg")
-        os.rename(tmp_thumb, final_thumb)
-        db.update_person_embedding_thumbnail(emb_id, final_thumb)
-        person = db.get_person(person_id)
-        if person and not person.get("thumbnail_path"):
-            db.update_person_thumbnail(person_id, final_thumb)
+        emb_id = await _add_crop_embedding_to_person(crop, person_id)
         db.dismiss_face_crop(crop_id)
         face_recognition_service.refresh_embeddings_cache()
 
+        person = db.get_person(person_id)
         name = data.get("name") or (person["name"] if person else "Unknown")
         return {"person_id": person_id, "embedding_id": emb_id, "name": name}
 
     except HTTPException:
+        _discard_created_person(created_person_id)
         raise
     except Exception as e:
-        if created_person_id:
-            try:
-                db.delete_person(created_person_id)
-            except Exception:
-                pass
+        _discard_created_person(created_person_id)
         logger.error("Error assigning face crop", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
