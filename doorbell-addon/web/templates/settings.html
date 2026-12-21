@@ -323,7 +323,12 @@
                     <div class="form-text">Optional. Also supports generic POST webhooks.</div>
                 </div>
 
-                <button class="btn btn-primary btn-sm" onclick="saveNotifications()">Save</button>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-primary btn-sm" onclick="saveNotifications()">Save</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="testNotifications()">
+                        <i class="bi bi-send"></i> Test Notification
+                    </button>
+                </div>
             </div>
         </div>
 

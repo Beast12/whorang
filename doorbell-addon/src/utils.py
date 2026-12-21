@@ -95,18 +95,19 @@ class HomeAssistantAPI:
             logger.error("HA API GET failed", path=path, error=str(e))
             return None
 
-    async def send_notification(self, title: str, message: str, data: Optional[Dict] = None):
+    async def send_notification(self, title: str, message: str, data: Optional[Dict] = None) -> bool:
         """Send a notification to Home Assistant using the notify service."""
         payload = {"title": title, "message": message, "data": data or {}}
         response = await self._post("/services/notify/notify", payload)
         if response:
             logger.info("Notification sent to Home Assistant", title=title)
-        else:
-            # Fallback to persistent notification
-            await self._post(
-                "/services/persistent_notification/create",
-                {"title": title, "message": message},
-            )
+            return True
+        # Fallback to persistent notification
+        fallback = await self._post(
+            "/services/persistent_notification/create",
+            {"title": title, "message": message},
+        )
+        return fallback is not None
 
     async def update_sensor(self, entity_id: str, state: Any, attributes: Optional[Dict] = None):
         """Update a sensor state in Home Assistant."""
@@ -182,7 +183,7 @@ class HomeAssistantAPI:
         message: str,
         title: str,
         image_filename: Optional[str] = None,
-    ) -> None:
+    ) -> bool:
         """Send a notification to a specific HA notify service.
 
         Payload is tailored to service type: audio-only services get message only;
@@ -201,7 +202,7 @@ class HomeAssistantAPI:
                     "ttl": 0,
                     "priority": "high",
                 }
-        await self._post(f"/services/notify/{suffix}", payload)
+        return await self._post(f"/services/notify/{suffix}", payload) is not None
 
 
 class NotificationManager:
@@ -215,19 +216,27 @@ class NotificationManager:
         event_id: int,
         image_path: str,
         ai_message: Optional[str] = None,
-    ):
-        """Send notification when the doorbell rings."""
+    ) -> bool:
+        """Send notification when the doorbell rings. Returns True if all succeeded."""
         import asyncio
 
         title = "Doorbell Ring"
         message = ai_message or "Someone is at the door"
+        timestamp = datetime.now().isoformat()
         data = {
             "image_path": image_path,
             "event_id": event_id,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": timestamp,
         }
 
-        tasks = [self.ha_api.send_notification(title, message, data)]
+        tasks = [
+            self.ha_api.send_ha_notification(
+                service_name=svc,
+                message=message,
+                title=title,
+            )
+            for svc in settings.ha_notify_services
+        ]
         if settings.notification_webhook:
             tasks.append(
                 self._send_webhook_notification(
@@ -238,17 +247,20 @@ class NotificationManager:
                         "event_id": event_id,
                         "image_path": image_path,
                         "ai_message": ai_message,
-                        "timestamp": datetime.now().isoformat(),
+                        "timestamp": timestamp,
                     }
                 )
             )
+        if not tasks:
+            tasks.append(self.ha_api.send_notification(title, message, data))
 
-        await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        return all(result is True for result in results)
 
-    async def _send_webhook_notification(self, data: Dict):
+    async def _send_webhook_notification(self, data: Dict) -> bool:
         """Send notification to external webhook (supports Gotify and generic webhooks)."""
         if not settings.notification_webhook:
-            return
+            return False
 
         webhook_url = settings.notification_webhook
         try:
@@ -266,9 +278,11 @@ class NotificationManager:
                 response = await client.post(webhook_url, json=payload, timeout=10.0)
                 response.raise_for_status()
                 logger.info("Webhook notification sent successfully")
+            return True
 
         except Exception as e:
             logger.error("Failed to send webhook notification", error=str(e), webhook_url=webhook_url)
+            return False
 
 
 def ensure_directories():

@@ -431,6 +431,26 @@ def test_dismiss_face_crops_bulk(tmp_path):
     assert mgr.get_face_crop_count(dismissed=True) == 2
 
 
+def test_update_event_analysis(tmp_path):
+    mgr = make_db(tmp_path)
+    event = mgr.add_doorbell_event(image_path="/img/test.jpg", ai_message="Hi")
+    mgr.update_event_analysis(
+        event.id,
+        weather_condition="sunny",
+        weather_temperature=21.5,
+        weather_humidity=44.0,
+        faces_detected=1,
+        face_data='[{"name": "Alice"}]',
+    )
+    stored = mgr.get_doorbell_event(event.id)
+    assert stored.ai_message == "Hi"
+    assert stored.weather_condition == "sunny"
+    assert stored.weather_temperature == 21.5
+    assert stored.weather_humidity == 44.0
+    assert stored.faces_detected == 1
+    assert stored.face_data == '[{"name": "Alice"}]'
+
+
 def test_orphaned_face_crops_ignored_and_cleaned_on_init(tmp_path):
     mgr = make_db(tmp_path)
     event = mgr.add_doorbell_event(image_path="/img/test.jpg")

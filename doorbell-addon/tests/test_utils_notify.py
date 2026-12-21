@@ -2,7 +2,7 @@
 import os
 import sys
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from src.utils import classify_notify_service, HomeAssistantAPI, public_image_url_filename
@@ -125,3 +125,25 @@ async def test_notify_prefix_stripped_from_path(ha_api):
         )
     path, _ = mock_post.call_args[0]
     assert path == "/services/notify/pushover"
+
+
+# ── NotificationManager.notify_doorbell_ring ───────────────────────────────
+
+@pytest.mark.asyncio
+async def test_notify_doorbell_ring_uses_configured_services():
+    from src.utils import NotificationManager
+    import src.config as config_mod
+    manager = NotificationManager()
+    manager.ha_api = MagicMock()
+    manager.ha_api.send_ha_notification = AsyncMock(return_value=True)
+    manager.ha_api.send_notification = AsyncMock(return_value=True)
+    with patch.object(config_mod.settings, 'ha_notify_services',
+                      ['notify.mobile_app_phone', 'notify.tts_kitchen']), \
+         patch.object(config_mod.settings, 'notification_webhook', None):
+        ok = await manager.notify_doorbell_ring(0, "/test.jpg", "Test")
+    assert ok is True
+    assert manager.ha_api.send_ha_notification.await_count == 2
+    manager.ha_api.send_notification.assert_not_awaited()
+    assert {c.kwargs["service_name"] for c in manager.ha_api.send_ha_notification.call_args_list} == {
+        "notify.mobile_app_phone", "notify.tts_kitchen"
+    }

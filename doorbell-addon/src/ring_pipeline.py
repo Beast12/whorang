@@ -165,85 +165,29 @@ async def run_ring_pipeline(
             logger.error("Weather fetch error", error=str(e))
             return None
 
-    results = await asyncio.gather(
-        _llm_call(), _face_analysis(), _weather_fetch(),
-        return_exceptions=True,
-    )
-    llm_result, face_raw, weather = results
+    llm_task = asyncio.create_task(_llm_call())
+    face_task = asyncio.create_task(_face_analysis())
+    weather_task = asyncio.create_task(_weather_fetch())
 
-    if isinstance(llm_result, Exception) or not isinstance(llm_result, tuple):
+    try:
+        llm_result = await llm_task
+    except Exception:
+        llm_result = None
+
+    if not isinstance(llm_result, tuple):
         resolved_message, resolved_title = settings.default_message, "Doorbell"
     else:
         resolved_message, resolved_title = llm_result
 
-    if isinstance(face_raw, Exception):
-        face_raw = None
-    if isinstance(weather, Exception):
-        weather = None
-
-    # Process face results
-    identified, faces_detected, face_data_json = [], 0, None
-    if face_raw:
-        identified = face_recognition_service.identify_faces(face_raw)
-        faces_detected = len(identified)
-        face_data_json = json.dumps([
-            {
-                "name": f.name,
-                "person_id": f.person_id,
-                "bbox": list(f.bbox),
-                "score": round(f.score, 3),
-                "det_score": round(f.det_score, 3),
-            }
-            for f in identified
-        ])
-
-    # ── Step 4: Save event ─────────────────────────────────────────────────
+    # ── Step 4: Save event before face/weather finish (notifications need id)
     event = db.add_doorbell_event(
         image_path=image_path,
         ai_message=resolved_message,
-        weather_condition=weather.get("condition") if weather else None,
-        weather_temperature=weather.get("temperature") if weather else None,
-        weather_humidity=weather.get("humidity") if weather else None,
-        faces_detected=faces_detected,
-        face_data=face_data_json,
     )
 
-    # ── Step 5: Save face crops ────────────────────────────────────────────
-    for idx, iface in enumerate(identified):
-        if iface.name == "Unknown":
-            try:
-                crop_path = await asyncio.to_thread(
-                    face_recognition_service.save_face_crop,
-                    image_path, iface.bbox, event.id, idx,
-                )
-                crop_embedding = None
-                if idx < len(face_raw):
-                    try:
-                        crop_embedding = serialize_embedding(
-                            face_raw[idx].embedding
-                        )
-                    except Exception:
-                        crop_embedding = None
-                db.add_face_crop(event.id, crop_path, embedding=crop_embedding)
-            except Exception as crop_err:
-                logger.warning("Failed to save face crop", error=str(crop_err))
-
-    # ── Step 6: Fire HA event + update sensors (time-sensitive) ────────────
-    # Downstream HA automations key off the doorbell_ring event and these
-    # sensors, so they must fire promptly — never gated behind notifications.
-    try:
-        await ha_integration.handle_doorbell_ring({
-            "event_id": event.id,
-            "timestamp": event.timestamp.isoformat(),
-            "image_path": image_path,
-            "ai_message": resolved_message,
-        })
-    except Exception as e:
-        logger.error("HA integration error", error=str(e))
-
-    # ── Step 7: Dispatch notifications (fire-and-forget) ───────────────────
-    # A slow or failing notify service must not delay the event above or this
-    # pipeline's return, so notifications run in the background.
+    # ── Step 5: Dispatch notifications (fire-and-forget) ───────────────────
+    # Notifications only depend on the capture and AI message, so they go out
+    # before face analysis, weather, crop saving, and HA sensor updates.
     notify_coros = []
     if settings.ha_notify_services:
         ha_api = HomeAssistantAPI()
@@ -274,10 +218,79 @@ async def run_ring_pipeline(
         )
     if notify_coros:
         _spawn_background(_dispatch_notifications(notify_coros))
+    notify_scheduled_ms = round((time.monotonic() - t_pipeline_start) * 1000)
+
+    # ── Step 6: Finish face/weather analysis and store results ─────────────
+    face_raw, weather = await asyncio.gather(
+        face_task, weather_task, return_exceptions=True
+    )
+    if isinstance(face_raw, Exception):
+        face_raw = None
+    if isinstance(weather, Exception):
+        weather = None
+
+    identified, faces_detected, face_data_json = [], 0, None
+    if face_raw:
+        identified = face_recognition_service.identify_faces(face_raw)
+        faces_detected = len(identified)
+        face_data_json = json.dumps([
+            {
+                "name": f.name,
+                "person_id": f.person_id,
+                "bbox": list(f.bbox),
+                "score": round(f.score, 3),
+                "det_score": round(f.det_score, 3),
+            }
+            for f in identified
+        ])
+
+    try:
+        db.update_event_analysis(
+            event.id,
+            weather_condition=weather.get("condition") if weather else None,
+            weather_temperature=weather.get("temperature") if weather else None,
+            weather_humidity=weather.get("humidity") if weather else None,
+            faces_detected=faces_detected,
+            face_data=face_data_json,
+        )
+    except Exception as e:
+        logger.error("Failed to store event analysis", event_id=event.id, error=str(e))
+
+    # ── Step 7: Save face crops ────────────────────────────────────────────
+    for idx, iface in enumerate(identified):
+        if iface.name == "Unknown":
+            try:
+                crop_path = await asyncio.to_thread(
+                    face_recognition_service.save_face_crop,
+                    image_path, iface.bbox, event.id, idx,
+                )
+                crop_embedding = None
+                if idx < len(face_raw):
+                    try:
+                        crop_embedding = serialize_embedding(
+                            face_raw[idx].embedding
+                        )
+                    except Exception:
+                        crop_embedding = None
+                db.add_face_crop(event.id, crop_path, embedding=crop_embedding)
+            except Exception as crop_err:
+                logger.warning("Failed to save face crop", error=str(crop_err))
+
+    # ── Step 8: Fire HA event + update sensors (time-sensitive) ────────────
+    try:
+        await ha_integration.handle_doorbell_ring({
+            "event_id": event.id,
+            "timestamp": event.timestamp.isoformat(),
+            "image_path": image_path,
+            "ai_message": resolved_message,
+        })
+    except Exception as e:
+        logger.error("HA integration error", error=str(e))
 
     logger.info(
         "Ring pipeline complete",
         capture_ms=capture_ms,
+        notify_scheduled_ms=notify_scheduled_ms,
         pipeline_ms=round((time.monotonic() - t_pipeline_start) * 1000),
         faces_detected=faces_detected,
     )

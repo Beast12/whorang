@@ -822,16 +822,23 @@ async def get_integration_status():
 async def test_notifications():
     """Test notification system."""
     try:
-        await notification_manager.notify_doorbell_ring(
+        sent = await notification_manager.notify_doorbell_ring(
             event_id=0,
             image_path="/test/image.jpg",
             ai_message="Test notification from WhoRang",
         )
+        if not sent:
+            raise HTTPException(
+                status_code=500,
+                detail="One or more test notifications failed — check the add-on logs",
+            )
 
         return {
             "success": True,
             "message": "Test notification sent! Check your Home Assistant notifications and webhook.",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error sending test notification", error=str(e))
         raise HTTPException(

@@ -248,6 +248,34 @@ class DatabaseManager:
                 face_data=face_data,
             )
 
+    def update_event_analysis(
+        self,
+        event_id: int,
+        *,
+        weather_condition: Optional[str],
+        weather_temperature: Optional[float],
+        weather_humidity: Optional[float],
+        faces_detected: int,
+        face_data: Optional[str],
+    ) -> None:
+        """Store weather and face results on an event saved earlier."""
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE doorbell_events
+                   SET weather_condition = ?, weather_temperature = ?, weather_humidity = ?,
+                       faces_detected = ?, face_data = ?
+                   WHERE id = ?""",
+                (
+                    weather_condition,
+                    weather_temperature,
+                    weather_humidity,
+                    faces_detected,
+                    face_data,
+                    event_id,
+                ),
+            )
+            conn.commit()
+
     def add_person(self, name: str) -> int:
         """Add a known person. Returns new person id."""
         with self._connect() as conn:

@@ -260,6 +260,46 @@ async def test_slow_notification_does_not_block_event_or_return(tmp_path, pipeli
 
 
 @pytest.mark.asyncio
+async def test_notifications_dispatched_before_slow_face_analysis(tmp_path, pipeline_mod):
+    """Notifications must not wait for face recognition/weather analysis."""
+    import threading
+
+    mocks = _make_mocks(tmp_path, llm_enabled=False,
+                        notify_services=["notify.mobile_app_phone"])
+    mock_settings, _camera, _db, mock_frs, _ha, _notify = mocks
+    mock_settings.face_recognition_enabled = True
+    mock_frs.is_ready.return_value = True
+    release = threading.Event()
+
+    def slow_analyze(_path):
+        release.wait(timeout=2)
+        return []
+
+    mock_frs.analyze_image.side_effect = slow_analyze
+    mock_ha_api = MagicMock()
+    mock_ha_api.send_ha_notification = AsyncMock()
+    patches = _patch_pipeline(pipeline_mod, *mocks)
+    for p in patches: p.start()
+    task = None
+    try:
+        with patch.object(pipeline_mod, 'HomeAssistantAPI', return_value=mock_ha_api):
+            task = asyncio.create_task(pipeline_mod.run_ring_pipeline())
+            for _ in range(100):
+                if mock_ha_api.send_ha_notification.await_count:
+                    break
+                await asyncio.sleep(0.01)
+            assert mock_ha_api.send_ha_notification.await_count == 1
+            release.set()
+            await task
+            await asyncio.gather(*pipeline_mod._background_tasks)
+    finally:
+        release.set()
+        if task is not None and not task.done():
+            await task
+        for p in patches: p.stop()
+
+
+@pytest.mark.asyncio
 async def test_event_saved_to_db(tmp_path, pipeline_mod):
     mocks = _make_mocks(tmp_path, llm_enabled=False)
     patches = _patch_pipeline(pipeline_mod, *mocks)
@@ -340,7 +380,7 @@ async def test_face_results_store_person_id_and_unknown_embedding(tmp_path, pipe
         for p in patches:
             p.stop()
 
-    face_data = json.loads(mock_db.add_doorbell_event.call_args.kwargs["face_data"])
+    face_data = json.loads(mock_db.update_event_analysis.call_args.kwargs["face_data"])
     assert [(f["name"], f["person_id"]) for f in face_data] == [
         ("Unknown", None), ("Alice", 7)
     ]
