@@ -380,7 +380,11 @@ document.addEventListener('DOMContentLoaded', function () {
             var div = document.createElement('div');
             div.style.cssText = 'background:#1c1c1f;border-radius:8px;border:1px solid #333;overflow:hidden;cursor:pointer;position:relative';
             div.id = 'crop-' + crop.id;
-            var ts = (crop.event_timestamp || crop.created_at || '').slice(0, 16).replace('T', ' ');
+            var rawTs = crop.event_timestamp || crop.created_at || '';
+            var hasOffset = /([zZ]|[+-]\d\d:\d\d)$/.test(rawTs);
+            var ts = hasOffset && window.formatLocalTimestamp
+                ? window.formatLocalTimestamp(rawTs)
+                : rawTs.slice(0, 16).replace('T', ' ');
             div.innerHTML =
                 '<div class="crop-check" style="position:absolute;top:6px;right:6px;width:22px;height:22px;' +
                 'border-radius:50%;border:2px solid #38bdf8;background:rgba(0,0,0,.55);color:transparent;' +

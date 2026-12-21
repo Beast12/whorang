@@ -32,6 +32,7 @@
         <div class="row" id="events-grid">
             {% for event in events %}
             <div class="col-lg-3 col-md-4 col-sm-6 mb-4 event-item"
+                 data-timestamp="{{ event.timestamp.isoformat() }}"
                  data-date="{{ event.timestamp.strftime('%Y-%m-%d') }}">
                 <div class="card h-100">
                     <div class="position-relative">
@@ -48,7 +49,7 @@
                     <div class="card-body">
                         <h6 class="card-title">
                             <i class="bi bi-clock" style="color:var(--primary)"></i>
-                            {{ event.timestamp.strftime('%m/%d %H:%M') }}
+                            <span class="local-time" data-timestamp="{{ event.timestamp.isoformat() }}">{{ event.timestamp.strftime('%m/%d %H:%M') }}</span>
                         </h6>
 
                         {% if event.ai_message %}
@@ -242,13 +243,15 @@ async function loadMoreEvents() {
 
 function createEventCard(event) {
     const date = new Date(event.timestamp);
-    const dateStr = (date.getMonth()+1).toString().padStart(2,'0') + '/' + date.getDate().toString().padStart(2,'0') + ' ' + date.getHours().toString().padStart(2,'0') + ':' + date.getMinutes().toString().padStart(2,'0');
+    const pad = n => String(n).padStart(2, '0');
+    const dateStr = pad(date.getMonth() + 1) + '/' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    const localDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     const comment = event.ai_message || '';
     const commentHtml = comment ? `<p style="font-size:11px;color:var(--text-2);font-style:italic;margin-bottom:8px">"${comment}"</p>` : '';
     const safeComment = comment.replace(/'/g, "\\'");
     const faceBadge = event.faces_detected ? `<span class="badge bg-primary" style="position:absolute;top:6px;right:6px;font-size:10px"><i class="bi bi-person-fill"></i> ${event.faces_detected}</span>` : '';
     return `
-        <div class="col-lg-3 col-md-4 col-sm-6 mb-4 event-item" data-date="${event.timestamp.split('T')[0]}">
+        <div class="col-lg-3 col-md-4 col-sm-6 mb-4 event-item" data-timestamp="${event.timestamp}" data-date="${localDate}">
             <div class="card h-100">
                 <div class="position-relative">
                     <img src="api/images/${event.image_path.split('/').pop()}" class="card-img-top" alt="Event image"

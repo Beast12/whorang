@@ -75,6 +75,7 @@ All settings are managed through the Settings page in the web UI. The add-on opt
 - `sensor.doorbell_last_weather` — weather at the time of the last ring
 - `binary_sensor.doorbell_person_detected` — on for 30 s after a ring
 - `sensor.doorbell_last_visitor` — last recognised visitor (face recognition enabled only)
+- `sensor.doorbell_last_visitor_confidence` — last visitor match confidence percentage (face recognition enabled only)
 
 ### Event fired on each ring
 

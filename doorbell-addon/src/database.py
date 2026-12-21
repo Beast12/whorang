@@ -3,7 +3,7 @@
 import os
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 import structlog
@@ -85,6 +85,28 @@ class DatabaseManager:
                 "CREATE INDEX IF NOT EXISTS idx_events_timestamp "
                 "ON doorbell_events (timestamp)"
             )
+
+            # Normalize legacy naive event timestamps to UTC with an explicit
+            # offset, so every reader gets an unambiguous instant and mixed
+            # rows sort correctly. The image filename carries the local capture
+            # time, which tells us whether a naive row was written in local
+            # time (newer releases) or UTC (old SQLite default).
+            updates = []
+            for row in conn.execute(
+                "SELECT id, timestamp, image_path FROM doorbell_events"
+            ).fetchall():
+                try:
+                    normalized = _normalize_event_timestamp(row[1], row[2])
+                except (TypeError, ValueError):
+                    continue
+                if normalized != row[1]:
+                    updates.append((normalized, row[0]))
+            if updates:
+                conn.executemany(
+                    "UPDATE doorbell_events SET timestamp = ? WHERE id = ?",
+                    updates,
+                )
+                conn.commit()
 
             # ── Known persons (no embedding column) ────────────────────────
             conn.execute(
@@ -220,10 +242,9 @@ class DatabaseManager:
         face_data: Optional[str] = None,
     ) -> DoorbellEvent:
         """Add a new doorbell event."""
-        # Passed explicitly rather than relying on the schema's DEFAULT
-        # CURRENT_TIMESTAMP — SQLite generates that in UTC, which every
-        # reader (web UI, retention, HA sensors) treats as naive local time.
-        now = datetime.now()
+        # Store an unambiguous UTC instant; never rely on SQLite's
+        # CURRENT_TIMESTAMP or the container's local timezone.
+        now = datetime.now(timezone.utc)
         with self._connect() as conn:
             cursor = conn.execute(
                 """INSERT INTO doorbell_events
@@ -516,11 +537,16 @@ class DatabaseManager:
 
     def get_today_event_count(self) -> int:
         """Return number of doorbell events recorded today (since midnight local time)."""
-        today_midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_midnight = (
+            datetime.now()
+            .astimezone()
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        threshold = today_midnight.astimezone(timezone.utc).isoformat()
         with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM doorbell_events WHERE timestamp >= ?",
-                (today_midnight.strftime('%Y-%m-%d %H:%M:%S'),),
+                (threshold,),
             ).fetchone()[0]
 
     def get_last_event(self) -> Optional[DoorbellEvent]:
@@ -545,7 +571,7 @@ class DatabaseManager:
 
     def cleanup_old_events(self) -> int:
         """Clean up old events based on retention policy. Returns deleted count."""
-        cutoff_date = datetime.now() - timedelta(days=settings.retention_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=settings.retention_days)
 
         with self._connect() as conn:
             cursor = conn.execute(
@@ -604,10 +630,35 @@ class DatabaseManager:
 # ── Module-level helpers ──────────────────────────────────────────────────────
 
 
+def _normalize_event_timestamp(value: str, image_path: Optional[str]) -> str:
+    ts = datetime.fromisoformat(value)
+    if ts.tzinfo is None:
+        local_candidate = ts.astimezone(timezone.utc)
+        utc_candidate = ts.replace(tzinfo=timezone.utc)
+        filename = os.path.basename(image_path or "")
+        if filename.startswith("doorbell_") and filename.endswith(".jpg"):
+            try:
+                captured_local = datetime.strptime(
+                    filename[len("doorbell_"):-len(".jpg")],
+                    "%Y%m%d_%H%M%S_%f",
+                ).astimezone(timezone.utc)
+                if abs((utc_candidate - captured_local).total_seconds()) < abs(
+                    (local_candidate - captured_local).total_seconds()
+                ):
+                    return utc_candidate.isoformat()
+            except ValueError:
+                pass
+        return local_candidate.isoformat()
+    return ts.astimezone(timezone.utc).isoformat()
+
+
 def _row_to_event(row: sqlite3.Row) -> DoorbellEvent:
+    timestamp = datetime.fromisoformat(row["timestamp"])
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.astimezone(timezone.utc)
     return DoorbellEvent(
         id=row["id"],
-        timestamp=datetime.fromisoformat(row["timestamp"]),
+        timestamp=timestamp,
         image_path=row["image_path"],
         ai_message=row["ai_message"],
         weather_condition=row["weather_condition"],

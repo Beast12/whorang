@@ -58,6 +58,40 @@ async def test_last_event_sensor_state_is_utc_aware_iso8601(integration):
 
 
 @pytest.mark.asyncio
+async def test_last_visitor_confidence_sensor(integration):
+    event = _make_event(datetime(2026, 12, 21, 15, 31, tzinfo=timezone.utc))
+    event.face_data = '[{"name": "Alice", "score": 0.874}]'
+
+    mock_db = MagicMock()
+    mock_db.get_last_event.return_value = event
+    mock_db.get_event_count.return_value = 5
+    mock_db.get_today_event_count.return_value = 1
+
+    with patch('src.database.db', mock_db), \
+         patch('src.ha_integration.settings.face_recognition_enabled', True):
+        await integration.update_sensors()
+
+    calls = {
+        c.args[0]: (c.args[1], c.args[2])
+        for c in integration.ha_api.update_sensor.call_args_list
+    }
+    state, attrs = calls["sensor.doorbell_last_visitor_confidence"]
+    assert state == 87
+    assert attrs["unit_of_measurement"] == "%"
+
+    event.face_data = '[{"name": "Unknown", "score": 0.0}]'
+    integration.ha_api.update_sensor.reset_mock()
+    with patch('src.database.db', mock_db), \
+         patch('src.ha_integration.settings.face_recognition_enabled', True):
+        await integration.update_sensors()
+    calls = {
+        c.args[0]: c.args[1]
+        for c in integration.ha_api.update_sensor.call_args_list
+    }
+    assert calls["sensor.doorbell_last_visitor_confidence"] == "unknown"
+
+
+@pytest.mark.asyncio
 async def test_no_last_event_reports_unknown(integration):
     mock_db = MagicMock()
     mock_db.get_last_event.return_value = None

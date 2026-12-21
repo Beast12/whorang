@@ -14,6 +14,13 @@ logger = structlog.get_logger()
 
 _PERSON_DETECTED_THRESHOLD_SECS = 30
 
+
+def _to_utc(ts: datetime) -> datetime:
+    if ts.tzinfo is None:
+        ts = ts.astimezone()
+    return ts.astimezone(timezone.utc)
+
+
 _ENTITIES = [
     {
         "entity_id": "sensor.doorbell_last_event",
@@ -86,19 +93,20 @@ class HomeAssistantIntegration:
             total_events = db.get_event_count()
             today_count = db.get_today_event_count()
             # sensor.doorbell_last_event has device_class "timestamp", which HA's
-            # REST API requires as a UTC-offset ISO 8601 string (see e.g. sun.sun's
-            # next_rising in HA's own API docs). last_event.timestamp is naive but
-            # already in the system's local time, so astimezone() attaches that
-            # local tzinfo before converting — a bare .isoformat() would send an
-            # unlabeled local time that HA misinterprets, showing the wrong time.
+            # REST API requires as a UTC-offset ISO 8601 string. Legacy rows may
+            # still be naive container-local times, so normalize before sending.
+            last_event_ts = (
+                _to_utc(last_event.timestamp) if last_event else None
+            )
             last_event_time = (
-                last_event.timestamp.astimezone(timezone.utc).isoformat()
-                if last_event else "unknown"
+                last_event_ts.isoformat() if last_event_ts else "unknown"
             )
 
             person_detected = (
-                last_event is not None
-                and (datetime.now() - last_event.timestamp).total_seconds()
+                last_event_ts is not None
+                and (
+                    datetime.now(timezone.utc) - last_event_ts
+                ).total_seconds()
                 < _PERSON_DETECTED_THRESHOLD_SECS
             )
 
@@ -129,13 +137,23 @@ class HomeAssistantIntegration:
             else:
                 weather_state = "unknown"
 
-            # Build last visitor name from face_data JSON
+            # Build last visitor name and match confidence from face_data JSON
             last_visitor = None
+            last_visitor_confidence = None
             if settings.face_recognition_enabled and last_event and last_event.face_data:
                 try:
                     faces = json.loads(last_event.face_data)
-                    known = [f["name"] for f in faces if f.get("name") and f["name"] != "Unknown"]
-                    last_visitor = known[0] if known else "Unknown"
+                    known = [
+                        f for f in faces
+                        if f.get("name") and f["name"] != "Unknown"
+                    ]
+                    if known:
+                        last_visitor = known[0]["name"]
+                        score = known[0].get("score")
+                        if isinstance(score, (int, float)):
+                            last_visitor_confidence = round(score * 100)
+                    else:
+                        last_visitor = "Unknown"
                 except (json.JSONDecodeError, KeyError, TypeError):
                     last_visitor = None
 
@@ -173,6 +191,21 @@ class HomeAssistantIntegration:
                         "sensor.doorbell_last_visitor",
                         last_visitor,
                         {"friendly_name": "Doorbell Last Visitor", "icon": "mdi:account"},
+                    )
+                )
+                sensors.append(
+                    self.ha_api.update_sensor(
+                        "sensor.doorbell_last_visitor_confidence",
+                        (
+                            last_visitor_confidence
+                            if last_visitor_confidence is not None
+                            else "unknown"
+                        ),
+                        {
+                            "friendly_name": "Doorbell Last Visitor %",
+                            "icon": "mdi:percent",
+                            "unit_of_measurement": "%",
+                        },
                     )
                 )
 

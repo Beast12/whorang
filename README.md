@@ -1,6 +1,6 @@
 # WhoRang — Doorbell History for Home Assistant
 
-[![Version](https://img.shields.io/badge/version-1.0.177-blue.svg)](https://github.com/Beast12/whorang/releases)
+[![Version](https://img.shields.io/badge/version-1.0.178-blue.svg)](https://github.com/Beast12/whorang/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-blue.svg)](https://www.home-assistant.io/)
 [![Build](https://github.com/Beast12/whorang/actions/workflows/build.yml/badge.svg)](https://github.com/Beast12/whorang/actions/workflows/build.yml)
@@ -105,7 +105,7 @@ For automations that pass AI descriptions, camera snapshots, or weather data, se
 
 ### Sensors
 
-Six sensors are registered — five are always created, one only when face recognition is enabled:
+Seven sensors are registered — five are always created, and two more only when face recognition is enabled:
 
 | Sensor | Description |
 |--------|-------------|
@@ -115,6 +115,7 @@ Six sensors are registered — five are always created, one only when face recog
 | `sensor.doorbell_last_weather` | Weather at the time of the last ring (e.g. `"sunny, 18°C"`) |
 | `binary_sensor.doorbell_person_detected` | On for 30 s after a ring |
 | `sensor.doorbell_last_visitor` | Name of the last recognised visitor — only created when face recognition is enabled |
+| `sensor.doorbell_last_visitor_confidence` | Match confidence of the last recognised visitor (0–100%) — only created when face recognition is enabled |
 
 ### Event
 

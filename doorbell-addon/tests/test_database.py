@@ -222,19 +222,19 @@ def test_update_person_thumbnail_accepts_none(tmp_path):
     assert val is None
 
 
-# ── Explicit local timestamps (not SQLite's UTC CURRENT_TIMESTAMP default) ──
+# ── Explicit UTC-aware timestamps ──────────────────────────────────────────
 #
-# Regression: the schema's DEFAULT CURRENT_TIMESTAMP generates UTC, but every
-# reader (web UI, retention, HA sensors) treats the stored value as naive
-# local time — showing times behind by the local UTC offset. Fixed by always
-# passing Python's local datetime.now() explicitly in the INSERT.
+# Regression: naive timestamps interpreted in the container's local timezone
+# showed up behind by the local UTC offset in the web UI and HA sensor.
+# Events now store an unambiguous UTC ISO string; legacy naive rows are
+# normalized to UTC on startup.
 
-def test_add_doorbell_event_stores_explicit_local_timestamp(tmp_path):
+def test_add_doorbell_event_stores_explicit_utc_timestamp(tmp_path):
     import src.database as db_mod
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     mgr = make_db(tmp_path)
-    sentinel = datetime(2030, 6, 15, 9, 30, 0)
+    sentinel = datetime(2030, 6, 15, 9, 30, 0, tzinfo=timezone.utc)
     with patch.object(db_mod, 'datetime', MagicMock(now=MagicMock(return_value=sentinel))):
         event = mgr.add_doorbell_event(image_path="/img/test.jpg")
 
@@ -243,7 +243,62 @@ def test_add_doorbell_event_stores_explicit_local_timestamp(tmp_path):
         row = conn.execute(
             "SELECT timestamp FROM doorbell_events WHERE id = ?", (event.id,)
         ).fetchone()
-    assert datetime.fromisoformat(row[0]) == sentinel
+    stored = datetime.fromisoformat(row[0])
+    assert stored.tzinfo is not None
+    assert stored.astimezone(timezone.utc) == sentinel
+
+
+def _make_legacy_db(tmp_path, timestamp, image_path):
+    import src.config as config_mod
+    import src.database as db_mod
+
+    db_dir = tmp_path / "database"
+    db_dir.mkdir()
+    db_file = db_dir / "doorbell.db"
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "CREATE TABLE doorbell_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TIMESTAMP, "
+            "image_path TEXT NOT NULL, ai_message TEXT, weather_condition TEXT, "
+            "weather_temperature REAL, weather_humidity REAL, "
+            "faces_detected INT DEFAULT 0, face_data TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO doorbell_events (timestamp, image_path) VALUES (?, ?)",
+            (timestamp, image_path),
+        )
+        conn.commit()
+
+    with patch.object(config_mod.settings, 'storage_path', str(tmp_path)):
+        with patch.object(db_mod, 'settings', config_mod.settings):
+            return db_mod.DatabaseManager()
+
+
+def test_init_normalizes_legacy_naive_event_timestamps(tmp_path):
+    from datetime import datetime, timezone
+
+    manager = _make_legacy_db(tmp_path, "2026-12-21T15:31:00", "/img/test.jpg")
+    event = manager.get_last_event()
+    assert event.timestamp.tzinfo is not None
+    assert event.timestamp.astimezone(timezone.utc) == (
+        datetime(2026, 12, 21, 15, 31, 0).astimezone(timezone.utc)
+    )
+
+
+def test_init_detects_legacy_utc_timestamp_from_image_filename(tmp_path):
+    from datetime import datetime, timezone
+
+    captured_utc = datetime(2026, 12, 21, 14, 31, 0, tzinfo=timezone.utc)
+    filename = "doorbell_" + captured_utc.astimezone().strftime(
+        "%Y%m%d_%H%M%S_000000"
+    ) + ".jpg"
+    manager = _make_legacy_db(
+        tmp_path,
+        captured_utc.replace(tzinfo=None).isoformat(),
+        f"/images/{filename}",
+    )
+    event = manager.get_last_event()
+    assert event.timestamp == captured_utc
 
 
 def test_add_person_stores_explicit_local_created_at(tmp_path):
@@ -379,7 +434,7 @@ def test_delete_events_cascades_face_crops_and_deletes_files(tmp_path):
 
 
 def test_cleanup_old_events_removes_crops_and_files(tmp_path):
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
     mgr = make_db(tmp_path)
     img = tmp_path / "old.jpg"
@@ -388,7 +443,7 @@ def test_cleanup_old_events_removes_crops_and_files(tmp_path):
     crop_img.write_bytes(b"crop")
     event = mgr.add_doorbell_event(image_path=str(img))
     mgr.add_face_crop(event.id, str(crop_img))
-    old_ts = (datetime.now() - timedelta(days=90)).isoformat()
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
     with sqlite3.connect(mgr.db_path) as conn:
         conn.execute(
             "UPDATE doorbell_events SET timestamp = ? WHERE id = ?",

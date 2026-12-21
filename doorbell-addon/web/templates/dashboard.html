@@ -145,7 +145,7 @@
                                 <input type="checkbox" class="event-checkbox" value="{{ event.id }}" onchange="updateDeleteButton()" style="accent-color:var(--primary)">
                             </td>
                             <td>
-                                <span class="font-mono" style="color:var(--text-2);font-size:12px">{{ event.timestamp.strftime('%m/%d %H:%M') }}</span>
+                                <span class="font-mono local-time" data-timestamp="{{ event.timestamp.isoformat() }}" style="color:var(--text-2);font-size:12px">{{ event.timestamp.strftime('%m/%d %H:%M') }}</span>
                             </td>
                             <td>
                                 <img src="api/images/{{ event.image_path.split('/')[-1] }}"
@@ -153,7 +153,7 @@
                                      class="img-thumbnail clickable-image"
                                      style="width:56px;height:56px;object-fit:cover"
                                      data-image-src="api/images/{{ event.image_path.split('/')[-1] }}"
-                                     data-timestamp="{{ event.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}"
+                                     data-timestamp="{{ event.timestamp.isoformat() }}"
                                      data-event-id="{{ event.id }}">
                             </td>
                             <td style="max-width:200px">
@@ -298,7 +298,8 @@ async function submitComment() {
 
 function showImageModal(imageSrc, timestamp, eventId) {
     document.getElementById('modal-image').src = imageSrc;
-    document.getElementById('modal-timestamp').textContent = timestamp;
+    document.getElementById('modal-timestamp').textContent =
+        window.formatLocalTimestamp ? formatLocalTimestamp(timestamp) : timestamp;
     new bootstrap.Modal(document.getElementById('imageModal')).show();
     if (eventId) {
         const container = document.getElementById('modal-image-container');

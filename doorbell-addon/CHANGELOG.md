@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.178] - 2026-12-21
+
+### Fixed
+- **Timestamps one hour behind** — event times are now stored as unambiguous UTC and rendered in the viewer's local timezone in the dashboard, gallery, image modal, and unrecognised-faces list. `sensor.doorbell_last_event` also sends an explicit UTC timestamp, and existing event rows are normalized once on startup.
+- **Face overlay missing in Chrome** — static JS/CSS URLs now include the add-on version, so browsers pick up the updated `face-overlay.js` instead of serving a stale cached copy.
+
+### Added
+- **`sensor.doorbell_last_visitor_confidence`** — match confidence percentage (0–100) for the last recognised visitor, updated on each ring; reports `unknown` when the last visitor is unrecognised. Only created when face recognition is enabled.
+
 ## [1.0.177] - 2026-12-21
 
 ### Changed

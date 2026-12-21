@@ -10,6 +10,9 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 function initializeApp() {
+    // Show stored UTC timestamps in the viewer's local timezone
+    applyLocalTimestamps();
+
     // Setup event listeners
     setupEventListeners();
     
@@ -367,6 +370,32 @@ function formatDate(dateString) {
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
 }
 
+// Format ISO timestamp as MM/DD HH:MM in the viewer's local timezone
+function formatLocalTimestamp(value) {
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return value || '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ` +
+           `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function applyLocalTimestamps(root = document) {
+    root.querySelectorAll('.local-time').forEach(el => {
+        const ts = el.dataset.timestamp;
+        if (!ts) return;
+        el.textContent = formatLocalTimestamp(ts);
+        const item = el.closest('.event-item');
+        if (item) {
+            const date = new Date(ts);
+            if (!isNaN(date.getTime())) {
+                const pad = n => String(n).padStart(2, '0');
+                item.dataset.date =
+                    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+            }
+        }
+    });
+}
+
 // Format confidence percentage
 function formatConfidence(confidence) {
     return Math.round(confidence * 100) + '%';
@@ -437,6 +466,8 @@ window.handleImageError = handleImageError;
 window.validateForm = validateForm;
 window.setLoadingState = setLoadingState;
 window.formatDate = formatDate;
+window.formatLocalTimestamp = formatLocalTimestamp;
+window.applyLocalTimestamps = applyLocalTimestamps;
 window.formatConfidence = formatConfidence;
 window.copyToClipboard = copyToClipboard;
 window.downloadFile = downloadFile;

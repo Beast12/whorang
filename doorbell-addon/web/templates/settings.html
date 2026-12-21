@@ -3,8 +3,8 @@
 {% block title %}Settings — WhoRang{% endblock %}
 
 {% block extra_head %}
-<script src="static/js/automation-yaml.js"></script>
-<script src="static/js/settings.js"></script>
+<script src="static/js/automation-yaml.js?v={{ settings.app_version }}"></script>
+<script src="static/js/settings.js?v={{ settings.app_version }}"></script>
 {% endblock %}
 
 {% block content %}
