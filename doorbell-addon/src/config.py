@@ -6,12 +6,14 @@ from typing import ClassVar, Optional
 
 from pydantic_settings import BaseSettings
 
+_DEFAULT_CAMERA_URL = "rtsp://192.168.1.100:554/stream"
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # Camera configuration
-    camera_url: str = os.getenv("CAMERA_URL", "rtsp://192.168.1.100:554/stream")
+    camera_url: str = os.getenv("CAMERA_URL", _DEFAULT_CAMERA_URL)
     camera_entity: Optional[str] = os.getenv("CAMERA_ENTITY")
 
     # Storage configuration
@@ -41,8 +43,9 @@ class Settings(BaseSettings):
     # Public image mirror
     public_image_path: Optional[str] = os.getenv("PUBLIC_IMAGE_PATH")
 
-    # Trigger helper (display only)
+    # Trigger helper / built-in HA trigger listener
     trigger_entity: Optional[str] = os.getenv("TRIGGER_ENTITY")
+    auto_trigger_enabled: bool = os.getenv("AUTO_TRIGGER_ENABLED", "false").lower() == "true"
 
     # Face recognition
     face_recognition_enabled: bool = os.getenv("FACE_RECOGNITION_ENABLED", "false").lower() == "true"
@@ -55,7 +58,7 @@ class Settings(BaseSettings):
     ha_access_token: Optional[str] = os.getenv("HA_ACCESS_TOKEN")
 
     # Application settings
-    app_version: ClassVar[str] = "1.0.172"
+    app_version: ClassVar[str] = "1.0.173"
     debug: bool = os.getenv("DEBUG", "true").lower() == "true"
 
     @property
@@ -88,6 +91,24 @@ class Settings(BaseSettings):
         """Get the face crops directory path."""
         return os.path.join(self.storage_path, "face_crops")
 
+    @property
+    def suggested_public_image_path(self) -> str:
+        """Recommended public image directory inside HA's /config/www."""
+        return "/config/www/whorang"
+
+    @property
+    def camera_configured(self) -> bool:
+        """Whether a real camera source has been configured."""
+        return bool(
+            self.camera_entity
+            or (self.camera_url and self.camera_url != _DEFAULT_CAMERA_URL)
+        )
+
+    @property
+    def ha_token(self) -> Optional[str]:
+        """Return whichever Home Assistant token is available."""
+        return self.supervisor_token or self.hassio_token or self.ha_access_token
+
     # Fields persisted to / loaded from the settings JSON file
     _PERSISTED_FIELDS: ClassVar[tuple] = (
         "camera_url",
@@ -109,6 +130,7 @@ class Settings(BaseSettings):
         "ha_notify_services",
         "public_image_path",
         "trigger_entity",
+        "auto_trigger_enabled",
     )
 
     def save_to_file(self):

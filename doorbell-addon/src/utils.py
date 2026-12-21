@@ -52,10 +52,17 @@ class HomeAssistantAPI:
     """Home Assistant API client for integration."""
 
     def __init__(self):
-        self.base_url = "http://supervisor/core/api"
+        self.base_url = os.getenv("HA_API_URL", "http://supervisor/core/api")
         self.headers = {
-            "Authorization": f"Bearer {settings.supervisor_token}",
+            "Authorization": f"Bearer {settings.ha_token or ''}",
             "Content-Type": "application/json",
+        }
+
+    def _auth_headers(self) -> Dict[str, str]:
+        """Headers with the current HA token (settings may change at runtime)."""
+        return {
+            **self.headers,
+            "Authorization": f"Bearer {settings.ha_token or ''}",
         }
 
     async def _post(self, path: str, json: Optional[Dict] = None) -> Optional[httpx.Response]:
@@ -63,7 +70,7 @@ class HomeAssistantAPI:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.base_url}{path}", headers=self.headers, json=json or {}, timeout=10.0
+                    f"{self.base_url}{path}", headers=self._auth_headers(), json=json or {}, timeout=10.0
                 )
                 response.raise_for_status()
                 return response
@@ -80,7 +87,7 @@ class HomeAssistantAPI:
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.get(
-                    f"{self.base_url}{path}", headers=self.headers, timeout=10.0
+                    f"{self.base_url}{path}", headers=self._auth_headers(), timeout=10.0
                 )
                 response.raise_for_status()
                 return response

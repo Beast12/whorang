@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.173] - 2026-12-21
+
+### Added
+- **Built-in Home Assistant trigger listener** — WhoRang can now listen directly to a configured doorbell `binary_sensor` or `event` entity via the Supervisor WebSocket (`subscribe_trigger`). Select the entity in **Settings → Doorbell Trigger** and enable **Automatic trigger** — no `rest_command`, YAML edit, automation, or restart required. Existing manual automations and the REST endpoint continue to work unchanged; both share the same 10-second ring debounce.
+- **Doorbell Trigger discovery** now includes `event.*` entities alongside `binary_sensor.*`, marks likely doorbell entities, and preselects the best match. The generated manual automation YAML also supports event entities.
+- **Onboarding setup checklist** on the dashboard (camera, trigger, optional public image) plus a **Test Ring** action that runs the full pipeline end-to-end.
+- **Integration status endpoint** (`GET /api/integration/status`) and live trigger listener status in Settings for diagnostics.
+- **Automatic public image default** — enabling AI description or notifications with no public image directory configured now defaults to `/config/www/whorang`. Also added a "Use recommended path" button in Settings.
+- **First-run camera preselect** — a likely doorbell camera (or the only camera) is preselected as an HA entity without saving, letting the user confirm with Save.
+
+### Fixed
+- `HomeAssistantAPI` and camera discovery now honor `ha_access_token` as a fallback when no Supervisor token is available, and support an optional `HA_API_URL` override.
+- Clarified that the long-lived HA access token is only needed outside the Home Assistant Supervisor.
+- Corrected outdated sensor/event names in `doorbell-addon/README.md` and `AUTOMATION.md`.
+
+### CI / Release
+- Releases now publish automatically when `main` is pushed with a version not yet tagged (`v<version>`): CI validates all four version files, builds/pushes both architectures and the multi-arch manifest, creates the tag and GitHub release, and updates `repository.yaml` with a `[skip ci]` commit. Pushing `main` with an already-released version runs lint/test builds only. Tag pushes remain supported.
+
 ## [1.0.172] - 2026-07-15
 
 ### Fixed

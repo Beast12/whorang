@@ -20,6 +20,12 @@ Doorbell event history for Home Assistant. Captures an image when your doorbell 
 
 ## Triggering a Ring
 
+### Automatic trigger (recommended)
+
+Open **Settings → Doorbell Trigger**, select your doorbell sensor or `event` entity, enable **Automatic trigger**, and save. No YAML or automation required. Use **Test Ring** to verify.
+
+### Manual automation (advanced)
+
 Add a `rest_command` to `configuration.yaml`:
 
 ```yaml
@@ -42,7 +48,7 @@ actions:
   - action: rest_command.doorbell_ring
 ```
 
-The **Trigger Helper** card in Settings can generate this YAML for you — select your binary sensor and click **Copy automation YAML**.
+The **Doorbell Trigger → Manual automation (advanced)** section in Settings can generate this YAML for you — select your entity and click **Copy automation YAML**.
 
 ## Configuration Options
 
@@ -63,9 +69,12 @@ All settings are managed through the Settings page in the web UI. The add-on opt
 
 ### Sensors
 
-- `sensor.whorang_last_event_id`
-- `sensor.whorang_last_event_time`
-- `sensor.whorang_total_events`
+- `sensor.doorbell_last_event` — timestamp of last ring (`event_id`, `description` attributes)
+- `sensor.doorbell_total_events` — total rings recorded
+- `sensor.doorbell_today_count` — rings recorded today
+- `sensor.doorbell_last_weather` — weather at the time of the last ring
+- `binary_sensor.doorbell_person_detected` — on for 30 s after a ring
+- `sensor.doorbell_last_visitor` — last recognised visitor (face recognition enabled only)
 
 ### Event fired on each ring
 

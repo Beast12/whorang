@@ -20,12 +20,10 @@ class HACameraManager:
     """Manages Home Assistant camera entity integration."""
 
     def __init__(self):
-        self.supervisor_token = settings.supervisor_token or settings.hassio_token
-        self.ha_access_token = settings.ha_access_token
-        self.base_url = "http://supervisor/core/api"
+        self.base_url = os.getenv("HA_API_URL", "http://supervisor/core/api")
 
     def _get_token(self) -> Optional[str]:
-        return self.supervisor_token or self.ha_access_token
+        return settings.ha_token
 
     def _get_headers(self) -> Optional[Dict[str, str]]:
         token = self._get_token()

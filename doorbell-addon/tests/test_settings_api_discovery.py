@@ -94,3 +94,42 @@ def test_binary_sensors_returns_empty_on_api_failure(client):
         resp = client.get("/api/settings/binary-sensors")
     assert resp.status_code == 200
     assert resp.json()["entities"] == []
+
+
+def test_trigger_entities_includes_binary_sensors_and_event_entities(client):
+    states = [
+        {"entity_id": "binary_sensor.motion", "state": "off", "attributes": {"friendly_name": "Motion"}},
+        {"entity_id": "event.front_doorbell", "state": "2026-01-01T00:00:00",
+         "attributes": {"friendly_name": "Front Doorbell"}},
+        {"entity_id": "binary_sensor.doorbell", "state": "off",
+         "attributes": {"friendly_name": "Doorbell Button"}},
+        {"entity_id": "sensor.temperature", "state": "20", "attributes": {}},
+    ]
+    mock_api = _mock_ha_api_get(states)
+    with patch('src.app.HomeAssistantAPI', return_value=mock_api):
+        resp = client.get("/api/settings/trigger-entities")
+    assert resp.status_code == 200
+    entities = resp.json()["entities"]
+    ids = [e["entity_id"] for e in entities]
+    assert "binary_sensor.doorbell" in ids
+    assert "event.front_doorbell" in ids
+    assert "sensor.temperature" not in ids
+    # Doorbell-like entities are sorted first.
+    assert entities[0]["is_doorbell"] is True
+    event_entity = next(e for e in entities if e["entity_id"] == "event.front_doorbell")
+    assert event_entity["domain"] == "event"
+
+
+def test_integration_status_returns_setup_fields(client):
+    resp = client.get("/api/integration/status")
+    assert resp.status_code == 200
+    body = resp.json()
+    for key in (
+        "camera_configured",
+        "trigger_configured",
+        "auto_trigger_enabled",
+        "trigger_listener",
+        "setup_ready",
+        "suggested_public_image_path",
+    ):
+        assert key in body

@@ -1,6 +1,6 @@
 # WhoRang — Doorbell History for Home Assistant
 
-[![Version](https://img.shields.io/badge/version-1.0.164-blue.svg)](https://github.com/Beast12/whorang/releases)
+[![Version](https://img.shields.io/badge/version-1.0.173-blue.svg)](https://github.com/Beast12/whorang/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-blue.svg)](https://www.home-assistant.io/)
 [![Build](https://github.com/Beast12/whorang/actions/workflows/build.yml/badge.svg)](https://github.com/Beast12/whorang/actions/workflows/build.yml)
@@ -12,6 +12,7 @@ WhoRang is a Home Assistant add-on that captures a doorbell image when your bell
 ## Features
 
 - **Event history** — every ring is stored with image, timestamp, weather snapshot, and an optional comment or AI description
+- **Built-in HA trigger** — select a doorbell `binary_sensor` or `event` entity in Settings and WhoRang listens directly via Home Assistant — no YAML or automation required
 - **Web UI** — dashboard, gallery with date/person filtering, and settings page accessible via HA ingress
 - **Face recognition** — optional InsightFace-powered identification of known people (disabled by default)
 - **HA sensors** — three sensors updated on each ring for use in automations and dashboards
@@ -52,13 +53,25 @@ Set these in the add-on **Configuration** tab. You must provide either `camera_e
 
 ## Triggering a Ring
 
-The add-on exposes a single endpoint:
+### Automatic trigger (recommended)
+
+Open the add-on web UI → **Settings → Doorbell Trigger**, select your doorbell
+sensor or `event` entity, enable **Automatic trigger**, and click **Save Trigger**.
+WhoRang listens to Home Assistant directly — no `rest_command`, automation, or
+restart is needed. Use **Test Ring** to verify the full capture and notification
+flow.
+
+### Manual automation (advanced)
+
+You can still call the REST endpoint from your own automation or scripts:
 
 ```
 POST http://<addon-hostname>:8099/api/doorbell/ring
 ```
 
-The easiest way to set this up: open the add-on web UI → **Settings → Trigger Helper**, select your doorbell binary sensor, and click **Copy automation YAML**. It generates the correct `rest_command` and automation YAML for your installation.
+The **Doorbell Trigger → Manual automation (advanced)** section in Settings
+generates the correct `rest_command` and automation YAML for your installation
+(including the optional press-time snapshot variant).
 
 Manually, add this to `configuration.yaml`:
 

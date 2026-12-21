@@ -74,13 +74,27 @@ Key settings: `camera_entity`, `camera_url`, `storage_path`, `retention_days`, `
 
 ## Versioning
 
-Releases are triggered by git tags (`v*.*.*`). Version must be consistent across three files — the CI will fail otherwise:
+Releases happen automatically when `main` is pushed with a **new version**.
+The workflow reads `version:` from `doorbell-addon/config.yaml`; if no git tag
+`v<version>` exists yet, it builds, publishes the multi-arch image, creates the
+`v<version>` tag and GitHub Release, then updates `repository.yaml` with a
+`[skip ci]` commit. Pushing to `main` with an already-released version only runs
+lint/test builds. Tag pushes (`v*.*.*`) are still supported.
+
+Before pushing a release, bump the version consistently in all four files —
+the CI release job fails otherwise:
 - `doorbell-addon/config.yaml` (`version:` field)
 - `doorbell-addon/build.yaml` (`org.opencontainers.image.version:` label and `DOORBELL_VERSION` arg)
 - `doorbell-addon/requirements.txt` (comment `# Version: X.Y.Z`)
 - `doorbell-addon/src/config.py` (`app_version` ClassVar)
 
-The HA builder creates images named `whorang-doorbell-addon-{arch}` at `ghcr.io/beast12/`. The `image` field in `config.yaml` must match: `ghcr.io/beast12/whorang-doorbell-addon-{arch}`. Never put an `image` field in `build.yaml` — that belongs only in `config.yaml`.
+`README.md` badge should also be updated for consistency.
+
+CI publishes a **multi-arch manifest** as `ghcr.io/beast12/whorang-doorbell-addon:<version>`
+(and `:latest`) with per-arch images `whorang-doorbell-addon-{amd64,aarch64}:<version>`.
+The `image` field in `config.yaml` is therefore the untagged multi-arch name
+`ghcr.io/beast12/whorang-doorbell-addon` (Supervisor pulls the tag matching `version`);
+do not add `{arch}`. Never put an `image` field in `build.yaml` — that belongs only in `config.yaml`.
 
 ## Key Constraints
 

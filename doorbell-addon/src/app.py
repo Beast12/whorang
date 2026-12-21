@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import socket
-import time
 from datetime import datetime
 from typing import Any, List, Optional
 
@@ -23,7 +22,8 @@ from .database import db
 from .face_recognition_service import face_recognition_service
 from .ha_camera import ha_camera_manager
 from .ha_integration import ha_integration
-from .ring_pipeline import run_ring_pipeline
+from .ha_trigger import trigger_listener
+from .ring_pipeline import reserve_ring_slot, reset_ring_debounce, run_ring_pipeline
 from .utils import (
     HomeAssistantAPI,
     classify_notify_service,
@@ -84,9 +84,6 @@ class IngressAuthMiddleware(BaseHTTPMiddleware):
         return response
 
 
-_RING_DEBOUNCE_SECS = 10
-_last_ring_time: float = 0.0
-
 app = FastAPI(
     title="WhoRang Doorbell API",
     description="Doorbell event history with image capture and weather integration.",
@@ -125,7 +122,9 @@ async def startup_event():
     """Initialize the application on startup."""
     logger.info("Starting WhoRang doorbell addon", version=settings.app_version)
     ensure_directories()
+    reset_ring_debounce()
     await ha_integration.initialize()
+    trigger_listener.start()
     asyncio.create_task(_sensor_refresh_loop())
     if settings.face_recognition_enabled:
         asyncio.create_task(face_recognition_service.initialize())
@@ -136,10 +135,37 @@ async def startup_event():
 async def shutdown_event():
     """Clean up on shutdown."""
     logger.info("Shutting down WhoRang doorbell addon")
+    await trigger_listener.stop()
     db.cleanup_old_events()
 
 
 # ── Web pages ────────────────────────────────────────────────────────────────
+
+
+def _integration_status() -> dict:
+    """Build a JSON-serialisable integration/setup status snapshot."""
+    camera_configured = settings.camera_configured
+    trigger_configured = bool(settings.trigger_entity)
+    return {
+        "supervisor_token_available": bool(settings.supervisor_token or settings.hassio_token),
+        "ha_token_available": bool(settings.ha_token),
+        "camera_configured": camera_configured,
+        "trigger_configured": trigger_configured,
+        "trigger_entity": settings.trigger_entity,
+        "auto_trigger_enabled": settings.auto_trigger_enabled,
+        "trigger_listener": trigger_listener.status(),
+        "public_image_configured": bool(settings.public_image_path),
+        "suggested_public_image_path": settings.suggested_public_image_path,
+        "notifications_configured": bool(
+            settings.ha_notify_services or settings.notification_webhook
+        ),
+        "ai_description_configured": bool(
+            settings.llmvision_enabled
+            and settings.llmvision_provider
+            and settings.public_image_path
+        ),
+        "setup_ready": camera_configured and trigger_configured,
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -147,6 +173,8 @@ async def dashboard(request: Request):
     """Main dashboard page."""
     recent_events = db.get_doorbell_events(limit=10)
     storage_info = get_storage_usage()
+    setup_status = _integration_status()
+    show_setup = not recent_events or not setup_status["camera_configured"]
 
     return templates.TemplateResponse(
         "dashboard.html",
@@ -155,6 +183,8 @@ async def dashboard(request: Request):
             "recent_events": recent_events,
             "storage_info": storage_info,
             "settings": settings,
+            "setup_status": setup_status,
+            "show_setup": show_setup,
         },
     )
 
@@ -359,13 +389,10 @@ async def doorbell_ring(
     image_path: Optional[str] = Form(None),
 ):
     """Handle a doorbell ring event — capture image, run pipeline, return result."""
-    global _last_ring_time
-    now = time.monotonic()
-    if now - _last_ring_time < _RING_DEBOUNCE_SECS:
-        elapsed = round(now - _last_ring_time, 1)
+    allowed, elapsed = reserve_ring_slot()
+    if not allowed:
         logger.info("Ring debounced — too soon after last ring", elapsed_secs=elapsed)
         return {"success": True, "message": "Debounced — ring already processed", "debounced": True}
-    _last_ring_time = now
     logger.info("Doorbell ring event received", ai_message=ai_message)
     try:
         result = await run_ring_pipeline(image_path=image_path, ai_message=ai_message)
@@ -473,7 +500,13 @@ async def get_settings():
         "default_message": settings.default_message,
         "ha_notify_services": settings.ha_notify_services,
         "public_image_path": settings.public_image_path,
+        "suggested_public_image_path": settings.suggested_public_image_path,
         "trigger_entity": settings.trigger_entity,
+        "auto_trigger_enabled": settings.auto_trigger_enabled,
+        "face_recognition_enabled": settings.face_recognition_enabled,
+        "face_recognition_model": settings.face_recognition_model,
+        "face_recognition_threshold": settings.face_recognition_threshold,
+        "ha_token_available": bool(settings.ha_token),
         # Container hostname (e.g. "a48cb117-whorang") — the address HA Core uses
         # to reach this add-on. Used by the Trigger Helper to build the
         # rest_command URL; "localhost" would point at HA Core, not the add-on.
@@ -486,6 +519,7 @@ async def update_settings(request: Request):
     """Update addon configuration settings."""
     try:
         data = await request.json()
+        trigger_settings_changed = False
 
         if "camera_url" in data:
             settings.camera_url = data["camera_url"]
@@ -493,6 +527,7 @@ async def update_settings(request: Request):
             settings.camera_entity = data["camera_entity"]
         if "ha_access_token" in data:
             settings.ha_access_token = data["ha_access_token"]
+            trigger_settings_changed = True
         if "weather_entity" in data:
             settings.weather_entity = data["weather_entity"]
         if "notification_webhook" in data:
@@ -525,8 +560,29 @@ async def update_settings(request: Request):
             settings.public_image_path = data["public_image_path"] or None
         if "trigger_entity" in data:
             settings.trigger_entity = data["trigger_entity"] or None
+            trigger_settings_changed = True
+        if "auto_trigger_enabled" in data:
+            settings.auto_trigger_enabled = bool(data["auto_trigger_enabled"])
+            trigger_settings_changed = True
+
+        # If a feature that needs locally served images is being enabled and
+        # the user hasn't configured a public directory yet, use the sensible
+        # HA default automatically.
+        enables_public_images = bool(
+            data.get("llmvision_enabled")
+            or data.get("ha_notify_services")
+            or data.get("notification_webhook")
+        )
+        if (
+            enables_public_images
+            and "public_image_path" not in data
+            and not settings.public_image_path
+        ):
+            settings.public_image_path = settings.suggested_public_image_path
 
         settings.save_to_file()
+        if trigger_settings_changed:
+            trigger_listener.notify_settings_changed()
 
         return {"success": True, "message": "Settings updated successfully"}
 
@@ -692,6 +748,60 @@ async def get_binary_sensors():
     except Exception as e:
         logger.warning("Failed to fetch binary sensors", error=str(e))
         return {"entities": []}
+
+
+def _looks_like_doorbell(entity_id: str, friendly_name: str) -> bool:
+    haystack = f"{entity_id} {friendly_name}".lower()
+    return any(
+        keyword in haystack
+        for keyword in ("doorbell", "door_bell", "bell", "chime", "ring")
+    )
+
+
+@app.get("/api/settings/trigger-entities")
+async def get_trigger_entities():
+    """Fetch binary_sensor.* and event.* entities suitable as doorbell triggers."""
+    try:
+        ha_api = HomeAssistantAPI()
+        response = await ha_api._get("/states")
+        if not response:
+            return {"entities": []}
+        entities = []
+        for s in response.json():
+            entity_id = s.get("entity_id", "")
+            if not entity_id.startswith(("binary_sensor.", "event.")):
+                continue
+            friendly_name = s.get("attributes", {}).get("friendly_name", entity_id)
+            entities.append(
+                {
+                    "entity_id": entity_id,
+                    "friendly_name": friendly_name,
+                    "domain": entity_id.split(".", 1)[0],
+                    "state": s.get("state"),
+                    "is_doorbell": _looks_like_doorbell(entity_id, friendly_name),
+                }
+            )
+        entities.sort(
+            key=lambda e: (
+                not e["is_doorbell"],
+                0 if e["domain"] == "binary_sensor" else 1,
+                e["friendly_name"].lower(),
+            )
+        )
+        return {"entities": entities}
+    except Exception as e:
+        logger.warning("Failed to fetch trigger entities", error=str(e))
+        return {"entities": []}
+
+
+@app.get("/api/integration/status")
+async def get_integration_status():
+    """Return integration/setup status for onboarding and diagnostics."""
+    try:
+        return _integration_status()
+    except Exception as e:
+        logger.error("Error getting integration status", error=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # ── Notifications ─────────────────────────────────────────────────────────────

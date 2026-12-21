@@ -1,6 +1,8 @@
 # Advanced Automation Examples
 
-This document provides complete automation examples for integrating the WhoRang Doorbell Face Recognition addon with Home Assistant.
+This document provides complete automation examples for integrating the WhoRang Doorbell add-on with Home Assistant.
+
+> **Most users don't need any of this.** Open **Settings → Doorbell Trigger**, select your doorbell sensor or `event` entity, and enable **Automatic trigger** — WhoRang will handle the ring capture, AI description, notifications, and sensors automatically. The examples below are for custom automations that want extra actions or want to pass their own AI description/snapshot.
 
 ## Complete Automation with AI Descriptions
 
@@ -168,48 +170,55 @@ variables:
   snapshot_url: https://your-ha-instance.com/local/doorbell_snapshot_{{ timestamp }}.jpg  # Replace with your Home Assistant URL
 ```
 
-## Automation Using Addon Events
+## Automation Using Add-on Events
 
-This automation triggers when a known person is detected:
+The add-on fires the `doorbell_ring` event on every ring and updates
+`sensor.doorbell_last_visitor` when face recognition is enabled. This automation
+sends a notification when a known visitor is recognised:
 
 ```yaml
 alias: Welcome Home Notification
-description: Send notification when known person arrives
+description: Send notification when a known person is at the door
 triggers:
   - platform: event
-    event_type: doorbell_known_person
+    event_type: doorbell_ring
+conditions:
+  - condition: template
+    value_template: >-
+      {{ states('sensor.doorbell_last_visitor') not in ['unknown', 'unavailable', 'Unknown'] }}
 actions:
   - service: notify.mobile_app
     data:
-      message: "{{ trigger.event.data.person_name }} is at the door ({{ (trigger.event.data.confidence * 100) | round(0) }}% confidence)"
+      message: "{{ states('sensor.doorbell_last_visitor') }} is at the door"
       title: "Welcome Home!"
-      data:
-        image: "{{ trigger.event.data.image_url }}"
 ```
 
 ## Automation for Unknown Faces
 
-Alert when an unknown person is detected:
+Alert when the doorbell event has no recognised visitor:
 
 ```yaml
 alias: Unknown Person Alert
-description: Send alert when unknown person detected
+description: Send alert when an unknown person is detected
 triggers:
   - platform: event
-    event_type: doorbell_unknown_person
+    event_type: doorbell_ring
+conditions:
+  - condition: template
+    value_template: >-
+      {{ states('sensor.doorbell_last_visitor') in ['Unknown', 'unknown'] }}
 actions:
   - service: notify.mobile_app
     data:
       message: "Unknown person detected at the door"
       title: "⚠️ Security Alert"
       data:
-        image: "{{ trigger.event.data.image_url }}"
         priority: high
         ttl: 0
         actions:
           - action: VIEW_EVENT
             title: "View in Gallery"
-            uri: "/api/hassio_ingress/doorbell_face_recognition/gallery"
+            uri: "/api/hassio_ingress/<your-whorang-slug>/gallery"
 ```
 
 ## Placeholder Reference

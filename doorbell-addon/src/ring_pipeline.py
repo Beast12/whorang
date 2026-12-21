@@ -25,6 +25,32 @@ logger = structlog.get_logger()
 # collected mid-flight (see asyncio.create_task docs). Cleared on completion.
 _background_tasks: set = set()
 
+# Shared ring debounce — used by both the REST endpoint and the built-in HA
+# trigger listener so duplicate notifications from a single press are avoided.
+_RING_DEBOUNCE_SECS = 10.0
+_last_ring_time: float = 0.0
+
+
+def reserve_ring_slot() -> tuple[bool, float]:
+    """Reserve the ring slot if enough time has passed since the last ring.
+
+    Returns (allowed, elapsed_secs). Check-and-set is synchronous, so on the
+    single asyncio event loop it is atomic with respect to other coroutines.
+    """
+    global _last_ring_time
+    now = time.monotonic()
+    elapsed = now - _last_ring_time
+    if _last_ring_time and elapsed < _RING_DEBOUNCE_SECS:
+        return False, round(elapsed, 1)
+    _last_ring_time = now
+    return True, 0.0
+
+
+def reset_ring_debounce() -> None:
+    """Reset the debounce window (used on startup and in tests)."""
+    global _last_ring_time
+    _last_ring_time = 0.0
+
 
 def _spawn_background(coro):
     """Run a coroutine independently of the request that created it.

@@ -18,7 +18,7 @@
     <div class="col-lg-8">
 
         <!-- Camera -->
-        <div class="card mb-4">
+        <div class="card mb-4" id="camera-card">
             <div class="card-header">
                 <h5><i class="bi bi-camera-video-fill"></i> Camera</h5>
             </div>
@@ -114,7 +114,7 @@
         </div>
 
             <!-- Public Image -->
-            <div class="card mb-4">
+            <div class="card mb-4" id="public-image-card">
                 <div class="card-header">
                     <h5><i class="bi bi-folder-fill"></i> Public Image</h5>
                 </div>
@@ -123,14 +123,20 @@
                         <label for="public-image-path" class="form-label">Public image directory</label>
                         <input type="text" class="form-control font-mono" id="public-image-path"
                             value="{{ settings.public_image_path or '' }}"
-                            placeholder="/config/www">
+                            placeholder="/config/www/whorang">
                         <div class="form-text">
                             Images in this directory are served by HA at <code>/local/&lt;filename&gt;</code>.
                             Path must be under <code>/config/www</code> for HA to serve them.
-                            Required for AI description and image notifications.
+                            Required for AI description and image notifications. Recommended:
+                            <code>{{ settings.suggested_public_image_path }}</code>.
                         </div>
                     </div>
-                    <button class="btn btn-primary btn-sm" onclick="savePublicImagePath()">Save</button>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button class="btn btn-primary btn-sm" onclick="savePublicImagePath()">Save</button>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="useDefaultPublicImagePath()">
+                            Use recommended path
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -144,8 +150,11 @@
                     <label for="ha-access-token" class="form-label">Long-lived Access Token</label>
                     <input type="password" class="form-control font-mono" id="ha-access-token"
                            value="{{ settings.ha_access_token or '' }}"
-                           placeholder="Optional — required for camera entity discovery">
-                    <div class="form-text">Create in HA: Profile → Security → Long-lived access tokens</div>
+                           placeholder="Optional — only needed outside the HA Supervisor">
+                    <div class="form-text">
+                        Inside Home Assistant the Supervisor token is used automatically.
+                        Only needed if you run WhoRang outside the Supervisor.
+                    </div>
                 </div>
                 <button class="btn btn-outline-secondary" onclick="refreshCameraEntities()">
                     <i class="bi bi-arrow-clockwise"></i> Refresh Camera Entities
@@ -153,34 +162,67 @@
             </div>
         </div>
 
-            <!-- Trigger Helper -->
-            <div class="card mb-4">
+            <!-- Doorbell Trigger -->
+            <div class="card mb-4" id="trigger-card">
                 <div class="card-header">
-                    <h5><i class="bi bi-lightning-charge-fill"></i> Trigger Helper</h5>
+                    <h5><i class="bi bi-lightning-charge-fill"></i> Doorbell Trigger</h5>
                 </div>
                 <div class="card-body">
-                    <p class="form-text mb-2">
-                        Select your doorbell binary sensor to generate a ready-to-paste HA automation.
-                    </p>
+                    <div class="alert alert-info py-2 px-3 small mb-3">
+                        <strong>Recommended:</strong> let WhoRang listen directly to your Home Assistant
+                        doorbell entity. No YAML, rest_command, or automation required.
+                    </div>
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" id="auto-trigger-enabled"
+                            {% if settings.auto_trigger_enabled %}checked{% endif %}>
+                        <label class="form-check-label" for="auto-trigger-enabled">
+                            Automatic trigger (recommended)
+                        </label>
+                        <div class="form-text">
+                            Processes a ring whenever the selected entity turns on or fires a ring event.
+                        </div>
+                    </div>
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <label for="trigger-entity" class="form-label mb-0">Binary Sensor</label>
-                        <button class="btn btn-sm btn-outline-secondary" onclick="loadBinarySensors()" style="font-size:10px;padding:3px 8px">
+                        <label for="trigger-entity" class="form-label mb-0">Doorbell Sensor / Event Entity</label>
+                        <button class="btn btn-sm btn-outline-secondary" onclick="loadTriggerEntities()" style="font-size:10px;padding:3px 8px">
                             <i class="bi bi-arrow-clockwise"></i> Refresh
                         </button>
                     </div>
-                    <select class="form-select mb-3" id="trigger-entity"
+                    <select class="form-select mb-2" id="trigger-entity"
                         data-current-value="{{ settings.trigger_entity or '' }}">
-                        <option value="">— Select a sensor —</option>
+                        <option value="">— Select a sensor or event entity —</option>
                     </select>
-                    <button class="btn btn-outline-secondary btn-sm me-2" onclick="saveTriggerEntity()">Save</button>
-                    <button class="btn btn-outline-primary btn-sm" onclick="copyAutomationYaml()">
-                        <i class="bi bi-clipboard"></i> Copy automation YAML
-                    </button>
-                    <span id="trigger-copy-status" class="small ms-2"></span>
-                    <textarea id="automation-yaml-preview" class="form-control font-mono mt-3"
-                        readonly spellcheck="false" rows="8"
-                        style="display:none;font-size:11px;white-space:pre;background:#1c1c1f;color:#e5e7eb;border:1px solid #333"
-                        aria-label="Generated automation YAML"></textarea>
+                    <div class="d-flex align-items-center gap-2 mb-3">
+                        <span id="trigger-listener-status" class="badge bg-secondary">Checking…</span>
+                        <span id="trigger-status-detail" class="small" style="color:var(--text-3)"></span>
+                    </div>
+                    <div class="d-flex gap-2 flex-wrap mb-3">
+                        <button class="btn btn-primary btn-sm" onclick="saveTriggerSettings()">
+                            <i class="bi bi-floppy"></i> Save Trigger
+                        </button>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="testDoorbellRing(this)">
+                            <i class="bi bi-bell"></i> Test Ring
+                        </button>
+                        <span id="trigger-save-status" class="small"></span>
+                    </div>
+
+                    <details class="mt-2">
+                        <summary class="small" style="cursor:pointer;color:var(--text-2)">
+                            Manual automation (advanced)
+                        </summary>
+                        <p class="form-text mt-2 mb-2">
+                            Keep your own Home Assistant automation if you need custom actions, a
+                            press-time snapshot, or to pass your own AI description.
+                        </p>
+                        <button class="btn btn-outline-primary btn-sm" onclick="copyAutomationYaml()">
+                            <i class="bi bi-clipboard"></i> Copy automation YAML
+                        </button>
+                        <span id="trigger-copy-status" class="small ms-2"></span>
+                        <textarea id="automation-yaml-preview" class="form-control font-mono mt-3"
+                            readonly spellcheck="false" rows="8"
+                            style="display:none;font-size:11px;white-space:pre;background:#1c1c1f;color:#e5e7eb;border:1px solid #333"
+                            aria-label="Generated automation YAML"></textarea>
+                    </details>
                 </div>
             </div>
 

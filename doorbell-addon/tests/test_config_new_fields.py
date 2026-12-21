@@ -25,6 +25,7 @@ def test_new_fields_have_correct_defaults(tmp_path):
     assert s.ha_notify_services == []
     assert s.public_image_path is None
     assert s.trigger_entity is None
+    assert s.auto_trigger_enabled is False
 
 
 def test_new_fields_persist_and_reload(tmp_path):
@@ -37,6 +38,7 @@ def test_new_fields_persist_and_reload(tmp_path):
     s.ha_notify_services = ["notify.mobile_app_phone"]
     s.public_image_path = "/config/www"
     s.trigger_entity = "binary_sensor.doorbell"
+    s.auto_trigger_enabled = True
     s.save_to_file()
 
     s2 = make_settings(tmp_path)
@@ -49,3 +51,4 @@ def test_new_fields_persist_and_reload(tmp_path):
     assert s2.ha_notify_services == ["notify.mobile_app_phone"]
     assert s2.public_image_path == "/config/www"
     assert s2.trigger_entity == "binary_sensor.doorbell"
+    assert s2.auto_trigger_enabled is True

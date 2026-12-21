@@ -8,6 +8,72 @@
     <p class="wr-page-sub">Live overview of your doorbell activity</p>
 </div>
 
+{% if show_setup %}
+<!-- Setup Checklist -->
+<div class="card mb-4" id="setup-checklist">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5><i class="bi bi-rocket-takeoff-fill"></i> Finish Setup</h5>
+        <button type="button" class="btn btn-sm btn-link" onclick="dismissSetupChecklist()">Dismiss</button>
+    </div>
+    <div class="card-body">
+        <p class="form-text mb-3">Complete these steps so WhoRang can capture and notify you about doorbell rings.</p>
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <div class="d-flex gap-2 align-items-start">
+                    <i class="bi {% if setup_status.camera_configured %}bi-check-circle-fill text-success{% else %}bi-exclamation-circle-fill text-warning{% endif %}"></i>
+                    <div>
+                        <strong>Camera</strong>
+                        <div class="form-text mb-1">
+                            {% if setup_status.camera_configured %}Configured{% else %}Select a camera source{% endif %}
+                        </div>
+                        <a href="settings#camera-card" class="small">Configure →</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="d-flex gap-2 align-items-start">
+                    <i class="bi {% if setup_status.trigger_configured and setup_status.auto_trigger_enabled and setup_status.trigger_listener.connected %}bi-check-circle-fill text-success{% elif setup_status.trigger_configured %}bi-exclamation-circle-fill text-warning{% else %}bi-exclamation-circle-fill text-warning{% endif %}"></i>
+                    <div>
+                        <strong>Doorbell Trigger</strong>
+                        <div class="form-text mb-1">
+                            {% if setup_status.trigger_configured and setup_status.auto_trigger_enabled and setup_status.trigger_listener.connected %}
+                                Listening to {{ setup_status.trigger_entity }}
+                            {% elif setup_status.trigger_configured and setup_status.auto_trigger_enabled %}
+                                Connecting…
+                            {% elif setup_status.trigger_configured %}
+                                Selected — enable automatic trigger
+                            {% else %}
+                                Select a doorbell sensor or event entity
+                            {% endif %}
+                        </div>
+                        <a href="settings#trigger-card" class="small">Configure →</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="d-flex gap-2 align-items-start">
+                    <i class="bi {% if setup_status.public_image_configured %}bi-check-circle-fill text-success{% else %}bi-info-circle-fill text-secondary{% endif %}"></i>
+                    <div>
+                        <strong>Public Image <span class="badge bg-secondary" style="font-size:9px">Optional</span></strong>
+                        <div class="form-text mb-1">
+                            {% if setup_status.public_image_configured %}Configured{% else %}Needed for AI descriptions and image notifications{% endif %}
+                        </div>
+                        <a href="settings#public-image-card" class="small">Configure →</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+            <button class="btn btn-primary btn-sm" onclick="testDoorbellRing(this)">
+                <i class="bi bi-bell"></i> Test Ring
+            </button>
+            <a href="settings" class="btn btn-outline-secondary btn-sm">Open Settings</a>
+            <span class="form-text mb-0">A test ring runs the full capture + notification pipeline.</span>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <!-- HA Tile Cards -->
 <div class="row g-3 mb-4">
     <div class="col-md-6">
@@ -189,6 +255,21 @@
 {% block extra_scripts %}
 <script>
 setInterval(function() { location.reload(); }, 30000);
+
+function dismissSetupChecklist() {
+    try { localStorage.setItem('whorang_setup_dismissed', '1'); } catch (e) {}
+    const card = document.getElementById('setup-checklist');
+    if (card) card.remove();
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    try {
+        if (localStorage.getItem('whorang_setup_dismissed') === '1') {
+            const card = document.getElementById('setup-checklist');
+            if (card) card.remove();
+        }
+    } catch (e) {}
+});
 
 function editComment(eventId, currentComment) {
     document.getElementById('comment-event-id').value = eventId;

@@ -13,7 +13,24 @@ WhoRang captures a snapshot when your doorbell rings, stores the event with weat
 
 ## Triggering a Ring
 
-The add-on exposes a single REST endpoint:
+### Automatic trigger (recommended)
+
+1. Open **Settings → Doorbell Trigger**.
+2. Select your doorbell `binary_sensor` or `event` entity (doorbell-like entities
+   are sorted first and marked with ★).
+3. Enable **Automatic trigger** and click **Save Trigger**.
+
+WhoRang connects to Home Assistant through the Supervisor WebSocket and processes
+a ring whenever the entity turns on (binary sensors) or fires a `ring`/`doorbell`
+event type (event entities). No `rest_command`, YAML edit, automation, or restart
+is required. The status badge shows **Listening** once connected.
+
+Use **Test Ring** in Settings or on the dashboard checklist to test the complete
+capture and notification pipeline.
+
+### Manual automation (advanced)
+
+The add-on still exposes the REST endpoint:
 
 ```
 POST http://<addon-hostname>:8099/api/doorbell/ring
@@ -43,7 +60,8 @@ actions:
   - action: rest_command.doorbell_ring
 ```
 
-The **Trigger Helper** card in Settings can generate this YAML for you — select your binary sensor and click **Copy automation YAML**.
+The **Manual automation (advanced)** section under **Settings → Doorbell Trigger**
+can generate this YAML for you — select your sensor and click **Copy automation YAML**. Use this if you prefer your own automation or need custom actions/snapshots.
 
 ### Reduce capture latency (recommended)
 
@@ -114,7 +132,7 @@ All settings are managed through the **Settings** page in the web UI. Changes ar
 
 ### Public Image
 
-Directory where the add-on writes a timestamped copy of each doorbell snapshot. Must be `/config/www` or a subdirectory of it (e.g. `/config/www/doorbell`) — HA serves anything under `/config/www` at the matching `/local/` path, and the add-on's notification URLs account for the subdirectory automatically. Required for:
+Directory where the add-on writes a timestamped copy of each doorbell snapshot. Must be `/config/www` or a subdirectory of it (e.g. `/config/www/whorang`) — HA serves anything under `/config/www` at the matching `/local/` path, and the add-on's notification URLs account for the subdirectory automatically. If you enable AI description or notifications while this is unset, the add-on automatically uses the recommended `/config/www/whorang` path; you can change it or click **Use recommended path** at any time. Required for:
 - AI description (llmvision reads the file directly)
 - Image attachments in push notifications
 
@@ -141,11 +159,11 @@ Manage known persons via the **Persons** page: upload a photo, give the person a
 
 | Setting | Description |
 |---------|-------------|
-| HA Access Token | Long-lived token — only needed when running outside the supervisor |
+| HA Access Token | Long-lived token — only needed when running outside the Supervisor; inside HA the Supervisor token is used automatically |
 
-### Trigger Helper
+### Doorbell Trigger
 
-Select your doorbell binary sensor and click **Copy automation YAML** to get a ready-to-paste HA automation including both the `rest_command` definition and the automation trigger.
+Select a doorbell `binary_sensor` or `event` entity and enable **Automatic trigger** for the zero-config integration. The **Manual automation (advanced)** section still generates ready-to-paste `rest_command` + automation YAML for custom setups.
 
 ---
 

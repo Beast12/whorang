@@ -24,6 +24,13 @@ test('defaults host to localhost when omitted', () => {
     assert.match(yaml, /url: "http:\/\/localhost:8099\/api\/doorbell\/ring"/);
 });
 
+test('event entity trigger omits off/to and fires on every event state update', () => {
+    const yaml = buildAutomationYaml('event.front_doorbell', '');
+    assert.match(yaml, /entity_id: event\.front_doorbell/);
+    assert.doesNotMatch(yaml, /from: "off"/);
+    assert.doesNotMatch(yaml, /to: "on"/);
+});
+
 test('with a camera entity, generates the low-latency press-time handoff', () => {
     const yaml = buildAutomationYaml('binary_sensor.my_doorbell', 'camera.front_door');
     // Snapshot is taken from the configured camera at press-time...

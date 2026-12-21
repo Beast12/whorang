@@ -167,6 +167,39 @@ async function captureFrame() {
     }
 }
 
+// Trigger the full ring pipeline on demand (used by onboarding/Test Ring)
+async function testDoorbellRing(button) {
+    const originalHtml = button ? button.innerHTML : '';
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '<i class="bi bi-arrow-clockwise"></i> Testing…';
+    }
+    try {
+        const response = await fetch('api/doorbell/ring', { method: 'POST' });
+        let data = {};
+        try { data = await response.json(); } catch (e) { /* non-JSON error */ }
+        if (response.ok && data.success) {
+            if (data.debounced) {
+                showNotification(data.message || 'Ring debounced — a ring was just processed', 'warning', 4000);
+            } else {
+                showNotification(`Test ring processed (event #${data.event_id})`, 'success', 4000);
+                if (window.location.pathname === '/' || window.location.pathname === '') {
+                    setTimeout(() => location.reload(), 1200);
+                }
+            }
+        } else {
+            showNotification('Test ring failed: ' + (data.detail || data.message || response.statusText), 'error', 5000);
+        }
+    } catch (error) {
+        showNotification('Network error during test ring', 'error', 4000);
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.innerHTML = originalHtml;
+        }
+    }
+}
+
 // Notification system
 function showNotification(message, type = 'info', duration = 3000) {
     // Create notification element
@@ -398,6 +431,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // Export functions for global access
 window.captureFrame = captureFrame;
+window.testDoorbellRing = testDoorbellRing;
 window.showNotification = showNotification;
 window.handleImageError = handleImageError;
 window.validateForm = validateForm;

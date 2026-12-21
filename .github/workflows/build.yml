@@ -2,6 +2,8 @@ name: Build and Publish WhoRang Doorbell Addon
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*.*.*"
   pull_request:
@@ -13,6 +15,10 @@ env:
   REGISTRY: ghcr.io
   IMAGE: ghcr.io/beast12/whorang-doorbell-addon
 
+concurrency:
+  group: whorang-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   version-check:
     name: Version Consistency Check
@@ -23,29 +29,39 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Get version
         id: get_version
         run: |
-          if [[ $GITHUB_REF == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-          else
-            echo "version=dev" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          VERSION="dev"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            CONFIG_VERSION=$(grep "^version:" doorbell-addon/config.yaml | cut -d'"' -f2)
+            git fetch --tags --force >/dev/null 2>&1 || true
+            if ! git rev-parse -q --verify "refs/tags/v${CONFIG_VERSION}" >/dev/null; then
+              VERSION="${CONFIG_VERSION}"
+            fi
           fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Check if release
         id: check_release
         run: |
-          if [[ $GITHUB_REF == refs/tags/* ]]; then
-            echo "is_release=true" >> $GITHUB_OUTPUT
+          if [[ "${{ steps.get_version.outputs.version }}" != "dev" ]]; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "is_release=false" >> $GITHUB_OUTPUT
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Validate version consistency
         if: steps.check_release.outputs.is_release == 'true'
         run: |
-          VERSION=${{ steps.get_version.outputs.version }}
+          set -euo pipefail
+          VERSION="${{ steps.get_version.outputs.version }}"
 
           CONFIG_VERSION=$(grep "^version:" doorbell-addon/config.yaml | cut -d'"' -f2)
           if [ "$CONFIG_VERSION" != "$VERSION" ]; then
@@ -55,12 +71,24 @@ jobs:
 
           BUILD_VERSION=$(grep "org.opencontainers.image.version:" doorbell-addon/build.yaml | cut -d'"' -f2)
           if [ "$BUILD_VERSION" != "$VERSION" ]; then
-            echo "❌ build.yaml version mismatch: $BUILD_VERSION != $VERSION"
+            echo "❌ build.yaml label version mismatch: $BUILD_VERSION != $VERSION"
+            exit 1
+          fi
+
+          BUILD_ARG_VERSION=$(grep "DOORBELL_VERSION:" doorbell-addon/build.yaml | cut -d'"' -f2)
+          if [ "$BUILD_ARG_VERSION" != "$VERSION" ]; then
+            echo "❌ build.yaml DOORBELL_VERSION mismatch: $BUILD_ARG_VERSION != $VERSION"
             exit 1
           fi
 
           if ! grep -q "# Version: $VERSION" doorbell-addon/requirements.txt; then
             echo "❌ Version not found in requirements.txt"
+            exit 1
+          fi
+
+          APP_VERSION=$(grep "app_version: ClassVar" doorbell-addon/src/config.py | cut -d'"' -f2)
+          if [ "$APP_VERSION" != "$VERSION" ]; then
+            echo "❌ src/config.py app_version mismatch: $APP_VERSION != $VERSION"
             exit 1
           fi
 
@@ -199,6 +227,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [version-check, publish-manifest]
     if: needs.version-check.outputs.is_release == 'true'
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -208,26 +238,28 @@ jobs:
       - name: Generate changelog
         id: changelog
         run: |
-          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '2p')
-          CURRENT_TAG=${{ github.ref_name }}
+          VERSION="${{ needs.version-check.outputs.version }}"
+          CURRENT_TAG="v${VERSION}"
+          git fetch --tags --force >/dev/null 2>&1 || true
+          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "${CURRENT_TAG}" | head -n 1 || true)
 
           if [ -n "$PREVIOUS_TAG" ]; then
-            CHANGELOG=$(git log --pretty=format:"- %s" ${PREVIOUS_TAG}..${CURRENT_TAG})
+            CHANGELOG=$(git log --pretty=format:"- %s" "${PREVIOUS_TAG}..HEAD")
           else
-            CHANGELOG=$(git log --pretty=format:"- %s" ${CURRENT_TAG})
+            CHANGELOG=$(git log --pretty=format:"- %s" HEAD)
           fi
 
           cat > CHANGELOG.md << EOF
-          # WhoRang Doorbell ${{ needs.version-check.outputs.version }}
+          # WhoRang Doorbell ${VERSION}
 
           ## Changes
           ${CHANGELOG}
 
           ## Docker Images
 
-          - \`${{ env.IMAGE }}:${{ needs.version-check.outputs.version }}\` (multi-arch: amd64, aarch64)
-          - \`${{ env.IMAGE }}-amd64:${{ needs.version-check.outputs.version }}\`
-          - \`${{ env.IMAGE }}-aarch64:${{ needs.version-check.outputs.version }}\`
+          - \`${{ env.IMAGE }}:${VERSION}\` (multi-arch: amd64, aarch64)
+          - \`${{ env.IMAGE }}-amd64:${VERSION}\`
+          - \`${{ env.IMAGE }}-aarch64:${VERSION}\`
           EOF
 
           echo "changelog_file=CHANGELOG.md" >> $GITHUB_OUTPUT
@@ -235,14 +267,17 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: v${{ needs.version-check.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: WhoRang Doorbell ${{ needs.version-check.outputs.version }}
           body_path: ${{ steps.changelog.outputs.changelog_file }}
           draft: false
           prerelease: false
           files: doorbell-addon/config.yaml
         env:
-          GITHUB_TOKEN: ${{ secrets.GHCR_PAT }}
+          # Use the workflow token so creating the tag/release doesn't trigger a
+          # second tag-push workflow run.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   update-repository:
     name: Update Repository Metadata
@@ -273,6 +308,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
-            git commit -m "Update repository metadata for v${{ needs.version-check.outputs.version }}"
+            git commit -m "Update repository metadata for v${{ needs.version-check.outputs.version }} [skip ci]"
             git push origin main
           fi

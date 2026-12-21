@@ -7,12 +7,15 @@ const API = {
     cameraTest: 'api/camera/test',
     notifyServices: 'api/settings/notify-services',
     binarySensors: 'api/settings/binary-sensors',
+    triggerEntities: 'api/settings/trigger-entities',
+    integrationStatus: 'api/integration/status',
     llmvisionProviders: 'api/settings/llmvision-providers',
 };
 
 // Add-on container hostname (e.g. "a48cb117-whorang"), supplied by /api/settings.
 // Used to build the Trigger Helper rest_command URL.
 let addonHost = 'localhost';
+let suggestedPublicImagePath = '/config/www/whorang';
 
 document.addEventListener('DOMContentLoaded', function() {
     initializeSettings();
@@ -23,14 +26,10 @@ function initializeSettings() {
 
     loadCurrentSettings().then(data => {
         addonHost = (data && data.addon_hostname) || 'localhost';
-        loadDropdownOptions(
-            'camera-entity',
-            API.cameras,
-            data => data.cameras || [],
-            c => ({ value: c.entity_id, label: c.friendly_name }),
-            'No cameras found',
-            'Error loading cameras'
-        );
+        if (data && data.suggested_public_image_path) {
+            suggestedPublicImagePath = data.suggested_public_image_path;
+        }
+        loadCameraEntities();
         loadDropdownOptions(
             'weather-entity',
             API.weatherEntities,
@@ -43,14 +42,8 @@ function initializeSettings() {
         window._currentNotifyServices = (data && data.ha_notify_services) || [];
         loadNotifyServices();
         loadLlmvisionProviders();
-        loadDropdownOptions(
-            'trigger-entity',
-            API.binarySensors,
-            data => data.entities || [],
-            e => ({ value: e.entity_id, label: e.friendly_name }),
-            'No binary sensors found',
-            'Error loading sensors'
-        ).then(renderAutomationPreview);
+        loadTriggerEntities().then(renderAutomationPreview);
+        loadIntegrationStatus();
         checkAiPublicPathWarning();
     });
 
@@ -63,6 +56,128 @@ function initializeSettings() {
             const el = document.getElementById(id);
             if (el) el.addEventListener('change', renderAutomationPreview);
         });
+
+    if (document.getElementById('trigger-listener-status')) {
+        setInterval(loadIntegrationStatus, 15000);
+    }
+}
+
+async function loadCameraEntities() {
+    const select = document.getElementById('camera-entity');
+    if (!select) return;
+    try {
+        const response = await fetch(API.cameras);
+        if (!response.ok) throw new Error('error');
+        const items = (await response.json()).cameras || [];
+        if (items.length === 0) {
+            select.innerHTML = '<option value="">No cameras found</option>';
+            return;
+        }
+        select.innerHTML = '<option value="">Select…</option>';
+        items.forEach(c => {
+            const option = document.createElement('option');
+            option.value = c.entity_id;
+            option.textContent = c.friendly_name;
+            select.appendChild(option);
+        });
+        const current = select.getAttribute('data-current-value');
+        if (current) {
+            select.value = current;
+            return;
+        }
+        if (window._cameraExplicitlyConfigured) return;
+        // First-run convenience: preselect a likely doorbell camera (or the only
+        // camera) without saving it — the user still confirms with Save.
+        const candidate = items.find(c =>
+            /doorbell|front.?door|door|entrance|porch/i.test(`${c.friendly_name} ${c.entity_id}`)
+        ) || (items.length === 1 ? items[0] : null);
+        if (candidate) {
+            select.value = candidate.entity_id;
+            const entityOption = document.getElementById('camera-entity-option');
+            const urlOption = document.getElementById('camera-url-option');
+            const urlSection = document.getElementById('camera-url-section');
+            const entitySection = document.getElementById('camera-entity-section');
+            if (entityOption && !entityOption.checked) {
+                entityOption.checked = true;
+                if (urlOption) urlOption.checked = false;
+                if (urlSection) urlSection.style.display = 'none';
+                if (entitySection) entitySection.style.display = 'block';
+            }
+        }
+    } catch {
+        select.innerHTML = '<option value="">Error loading cameras</option>';
+    }
+}
+
+async function loadTriggerEntities() {
+    const select = document.getElementById('trigger-entity');
+    if (!select) return;
+    try {
+        const response = await fetch(API.triggerEntities);
+        if (!response.ok) throw new Error('error');
+        const items = (await response.json()).entities || [];
+        if (items.length === 0) {
+            select.innerHTML = '<option value="">No sensors or event entities found</option>';
+            return;
+        }
+        const current = select.getAttribute('data-current-value') || select.value;
+        select.innerHTML = '<option value="">— Select a sensor or event entity —</option>';
+        items.forEach(e => {
+            const option = document.createElement('option');
+            option.value = e.entity_id;
+            const badge = e.is_doorbell ? ' ★' : '';
+            const kind = e.domain === 'event' ? ' [event]' : '';
+            option.textContent = `${e.friendly_name}${badge} (${e.entity_id})${kind}`;
+            select.appendChild(option);
+        });
+        if (current) {
+            select.value = current;
+        } else {
+            // Preselect the most likely doorbell entity if exactly one stands out.
+            const doorbellMatches = items.filter(e => e.is_doorbell);
+            if (doorbellMatches.length === 1) {
+                select.value = doorbellMatches[0].entity_id;
+            }
+        }
+    } catch {
+        select.innerHTML = '<option value="">Error loading sensors</option>';
+    }
+}
+
+async function loadIntegrationStatus() {
+    const badge = document.getElementById('trigger-listener-status');
+    if (!badge) return;
+    try {
+        const response = await fetch(API.integrationStatus);
+        if (!response.ok) throw new Error('error');
+        const status = await response.json();
+        const listener = status.trigger_listener || {};
+        const detail = document.getElementById('trigger-status-detail');
+        if (!status.auto_trigger_enabled) {
+            badge.className = 'badge bg-secondary';
+            badge.textContent = 'Automatic trigger off';
+            if (detail) detail.textContent = 'Manual automation still works via the REST endpoint.';
+        } else if (!status.trigger_configured) {
+            badge.className = 'badge bg-warning text-dark';
+            badge.textContent = 'Select an entity';
+            if (detail) detail.textContent = '';
+        } else if (listener.connected) {
+            badge.className = 'badge bg-success';
+            badge.textContent = 'Listening';
+            if (detail) detail.textContent = `Subscribed to ${listener.subscribed_entity || status.trigger_entity}`;
+        } else if (listener.last_error) {
+            badge.className = 'badge bg-danger';
+            badge.textContent = 'Connection error';
+            if (detail) detail.textContent = listener.last_error;
+        } else {
+            badge.className = 'badge bg-warning text-dark';
+            badge.textContent = 'Connecting…';
+            if (detail) detail.textContent = '';
+        }
+    } catch {
+        badge.className = 'badge bg-danger';
+        badge.textContent = 'Status unavailable';
+    }
 }
 
 /**
@@ -133,6 +248,14 @@ async function loadCurrentSettings() {
                 haAccessToken.value = settings.ha_access_token;
             }
 
+            if (settings.suggested_public_image_path) {
+                suggestedPublicImagePath = settings.suggested_public_image_path;
+            }
+            const publicPath = document.getElementById('public-image-path');
+            if (publicPath && settings.public_image_path) {
+                publicPath.value = settings.public_image_path;
+            }
+
             if (settings.camera_entity) {
                 if (entityOption) entityOption.checked = true;
                 if (urlOption) urlOption.checked = false;
@@ -149,6 +272,8 @@ async function loadCurrentSettings() {
                 if (urlSection) urlSection.style.display = 'block';
                 if (entitySection) entitySection.style.display = 'none';
             }
+            window._cameraExplicitlyConfigured = Boolean(settings.camera_entity) ||
+                Boolean(settings.camera_url && settings.camera_url !== 'rtsp://192.168.1.100:554/stream');
 
             return settings;
         }
@@ -495,6 +620,12 @@ async function saveAiDescription() {
             body: JSON.stringify(payload),
         });
         if (resp.ok) {
+            // Backend may have auto-populated the recommended public image path.
+            const latest = await fetch(API.settings).then(r => r.ok ? r.json() : null).catch(() => null);
+            const publicPath = document.getElementById('public-image-path');
+            if (latest && !publicPath.value && latest.public_image_path) {
+                publicPath.value = latest.public_image_path;
+            }
             alert('AI description settings saved!');
             checkAiPublicPathWarning();
         } else {
@@ -521,6 +652,11 @@ async function saveNotifications() {
             }),
         });
         if (resp.ok) {
+            const latest = await fetch(API.settings).then(r => r.ok ? r.json() : null).catch(() => null);
+            const publicPath = document.getElementById('public-image-path');
+            if (latest && publicPath && !publicPath.value && latest.public_image_path) {
+                publicPath.value = latest.public_image_path;
+            }
             alert('Notification settings saved!');
         } else {
             const err = await resp.json();
@@ -551,28 +687,54 @@ async function savePublicImagePath() {
     }
 }
 
-async function saveTriggerEntity() {
+function useDefaultPublicImagePath() {
+    const input = document.getElementById('public-image-path');
+    if (!input) return;
+    input.value = suggestedPublicImagePath || '/config/www/whorang';
+    savePublicImagePath();
+}
+
+async function saveTriggerSettings() {
+    const entity = document.getElementById('trigger-entity').value;
+    const autoEnabled = document.getElementById('auto-trigger-enabled').checked;
+    const status = document.getElementById('trigger-save-status');
+    if (autoEnabled && !entity) {
+        alert('Select a doorbell sensor or event entity first.');
+        return;
+    }
     try {
-        const entity = document.getElementById('trigger-entity').value;
         const resp = await fetch(API.settings, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trigger_entity: entity || null }),
+            body: JSON.stringify({
+                trigger_entity: entity || null,
+                auto_trigger_enabled: autoEnabled,
+            }),
         });
-        if (resp.ok) { alert('Trigger entity saved!'); }
-        else { const err = await resp.json(); alert('Error: ' + (err.detail || 'Unknown')); }
-    } catch (e) { alert('Error: ' + e.message); }
+        if (resp.ok) {
+            document.getElementById('trigger-entity').setAttribute('data-current-value', entity || '');
+            renderAutomationPreview();
+            if (status) {
+                status.textContent = 'Saved';
+                status.className = 'small text-success';
+                setTimeout(() => { status.textContent = ''; }, 3000);
+            }
+            await loadIntegrationStatus();
+        } else {
+            const err = await resp.json();
+            alert('Error: ' + (err.detail || 'Unknown error'));
+        }
+    } catch (e) {
+        alert('Error saving trigger settings: ' + e.message);
+    }
+}
+
+async function saveTriggerEntity() {
+    await saveTriggerSettings();
 }
 
 function loadBinarySensors() {
-    loadDropdownOptions(
-        'trigger-entity',
-        API.binarySensors,
-        data => data.entities || [],
-        e => ({ value: e.entity_id, label: e.friendly_name }),
-        'No binary sensors found',
-        'Error loading sensors'
-    );
+    loadTriggerEntities().then(renderAutomationPreview);
 }
 
 async function copyAutomationYaml() {

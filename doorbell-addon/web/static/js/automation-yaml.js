@@ -24,13 +24,21 @@ function buildAutomationYaml(triggerEntity, cameraEntity, host) {
     url: "${url}"
     method: POST`;
 
-    const automation = cameraEntity
-        ? `alias: Doorbell ring
-triggers:
+    // Event entities fire a state update for each event; binary sensors use
+    // the off -> on transition.
+    const triggerBlock = triggerEntity.startsWith('event.')
+        ? `triggers:
+  - trigger: state
+    entity_id: ${triggerEntity}`
+        : `triggers:
   - trigger: state
     entity_id: ${triggerEntity}
     from: "off"
-    to: "on"
+    to: "on"`;
+
+    const automation = cameraEntity
+        ? `alias: Doorbell ring
+${triggerBlock}
 variables:
   snapshot_path: "/config/www/whorang_last_press.jpg"
 actions:
@@ -43,11 +51,7 @@ actions:
     data:
       image_path: "{{ snapshot_path }}"`
         : `alias: Doorbell ring
-triggers:
-  - trigger: state
-    entity_id: ${triggerEntity}
-    from: "off"
-    to: "on"
+${triggerBlock}
 actions:
   - action: rest_command.doorbell_ring`;
 
