@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.182] - 2026-12-21
+
+### Security
+- **Updated Python dependencies** — refreshed pinned packages to current secure releases: FastAPI 0.168.4, Starlette 1.11.2, Uvicorn 0.58.0, Jinja2 3.1.6, python-multipart 0.0.37, httpx 0.29.0, requests 2.34.2, Pydantic 2.14.4, pydantic-settings 2.16.4, structlog 26.1.0, Pillow 13.0.0, and current Python 3.11-compatible NumPy/SciPy/ONNX/OpenCV/scikit-image releases.
+- **Pinned InsightFace 2.2** and its runtime dependencies; removed unused packages (SQLAlchemy, aiofiles, python-dateutil, paho-mqtt, scikit-learn). `pip-audit` now reports **no known vulnerabilities** (previously 49 across FastAPI, Jinja2, python-multipart, requests, anyio, and Starlette).
+
 ## [1.0.181] - 2026-12-21
 
 ### Fixed

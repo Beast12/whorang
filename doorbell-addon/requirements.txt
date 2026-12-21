@@ -1,35 +1,29 @@
 # Core web framework
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-jinja2==3.1.2
-python-multipart==0.0.6
-
-# Database
-sqlalchemy==2.0.23
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+jinja2==3.1.6
+python-multipart==0.0.37
 
 # HTTP client and utilities
-httpx==0.25.2
-aiofiles==23.2.1
-python-dateutil==2.8.2
-
-# Home Assistant integration
-paho-mqtt==1.6.1
-requests==2.31.0
+httpx==0.29.0
+requests==2.34.2
 
 # Configuration and logging
-pydantic==2.5.0
-pydantic-settings==2.1.0
-structlog==23.2.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+structlog==26.1.0
 
 # Image utilities
-Pillow>=10.0.0
+Pillow==13.0.0
 
 # Face recognition deps (loaded only when face_recognition_enabled=true)
 # insightface is installed separately in Dockerfile after base deps
-numpy>=1.24.0
-onnxruntime>=1.16.0
-scikit-learn>=1.2
-scipy>=1.9
-tqdm>=4.0
+numpy==2.4.6
+onnx==1.24.0
+onnxruntime==1.32.0
+opencv-python==5.1.0.95
+scikit-image==0.26.0
+scipy==1.17.1
+tqdm==4.70.2
 
-# Version: 1.0.181
+# Version: 1.0.182

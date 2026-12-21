@@ -45,7 +45,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip3 install --break-system-packages --no-cache-dir --upgrade pip setuptools wheel
 RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
-RUN pip3 install --break-system-packages --no-cache-dir "insightface>=0.7.3"
+RUN pip3 install --break-system-packages --no-cache-dir "insightface==2.2"
 
 # Copy application code
 COPY src/ ./src/
