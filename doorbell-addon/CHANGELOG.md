@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.181] - 2026-12-21
+
+### Fixed
+- **Last visitor sensor after restart** — when the latest doorbell event had no detected face (`face_data` empty), `sensor.doorbell_last_visitor` was skipped during sensor refresh, so after a Home Assistant or add-on restart it disappeared into HA's `unknown` state. It now republishes `Unknown` (and `sensor.doorbell_last_visitor_confidence` as `unknown`) whenever face recognition is enabled and an event exists.
+
 ## [1.0.180] - 2026-12-21
 
 ### Fixed

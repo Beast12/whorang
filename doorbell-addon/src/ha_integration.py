@@ -140,25 +140,28 @@ class HomeAssistantIntegration:
             else:
                 weather_state = "unknown"
 
-            # Build last visitor name and match confidence from face_data JSON
+            # Build last visitor name and match confidence from face_data JSON.
+            # Always publish "Unknown" when an event has no detected face, so
+            # the sensor is recreated after an HA/add-on restart instead of
+            # disappearing as HA's "unknown".
             last_visitor = None
             last_visitor_confidence = None
-            if settings.face_recognition_enabled and last_event and last_event.face_data:
-                try:
-                    faces = json.loads(last_event.face_data)
-                    known = [
-                        f for f in faces
-                        if f.get("name") and f["name"] != "Unknown"
-                    ]
-                    if known:
-                        last_visitor = known[0]["name"]
-                        score = known[0].get("score")
-                        if isinstance(score, (int, float)):
-                            last_visitor_confidence = round(score * 100)
-                    else:
-                        last_visitor = "Unknown"
-                except (json.JSONDecodeError, KeyError, TypeError):
-                    last_visitor = None
+            if settings.face_recognition_enabled and last_event:
+                last_visitor = "Unknown"
+                if last_event.face_data:
+                    try:
+                        faces = json.loads(last_event.face_data)
+                        known = [
+                            f for f in faces
+                            if f.get("name") and f["name"] != "Unknown"
+                        ]
+                        if known:
+                            last_visitor = known[0]["name"]
+                            score = known[0].get("score")
+                            if isinstance(score, (int, float)):
+                                last_visitor_confidence = round(score * 100)
+                    except (json.JSONDecodeError, KeyError, TypeError):
+                        pass
 
             sensors = [
                 self.ha_api.update_sensor(

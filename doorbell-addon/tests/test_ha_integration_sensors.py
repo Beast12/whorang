@@ -92,6 +92,30 @@ async def test_last_visitor_confidence_sensor(integration):
 
 
 @pytest.mark.asyncio
+async def test_no_face_detected_sets_unknown_visitor_sensors(integration):
+    event = _make_event(datetime(2026, 12, 21, 15, 31, tzinfo=timezone.utc))
+    event.face_data = None
+
+    mock_db = MagicMock()
+    mock_db.get_last_event.return_value = event
+    mock_db.get_event_count.return_value = 5
+    mock_db.get_today_event_count.return_value = 1
+
+    for face_data in (None, "[]"):
+        event.face_data = face_data
+        integration.ha_api.update_sensor.reset_mock()
+        with patch('src.database.db', mock_db), \
+             patch('src.ha_integration.settings.face_recognition_enabled', True):
+            await integration.update_sensors()
+        calls = {
+            c.args[0]: c.args[1]
+            for c in integration.ha_api.update_sensor.call_args_list
+        }
+        assert calls["sensor.doorbell_last_visitor"] == "Unknown"
+        assert calls["sensor.doorbell_last_visitor_confidence"] == "unknown"
+
+
+@pytest.mark.asyncio
 async def test_initialize_uses_ha_configured_timezone(integration):
     integration.ha_api.get_time_zone = AsyncMock(return_value="Europe/Brussels")
     integration.register_entities = AsyncMock()
