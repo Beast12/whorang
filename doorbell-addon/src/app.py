@@ -184,9 +184,9 @@ async def dashboard(request: Request):
     show_setup = not recent_events or not setup_status["camera_configured"]
 
     return templates.TemplateResponse(
+        request,
         "dashboard.html",
         {
-            "request": request,
             "recent_events": recent_events,
             "storage_info": storage_info,
             "settings": settings,
@@ -202,9 +202,9 @@ async def gallery(request: Request):
     events = db.get_doorbell_events(limit=100)
 
     return templates.TemplateResponse(
+        request,
         "gallery.html",
         {
-            "request": request,
             "events": events,
             "settings": settings,
         },
@@ -216,8 +216,9 @@ async def persons_page(request: Request):
     """Known persons page."""
     persons = db.get_persons()
     return templates.TemplateResponse(
+        request,
         "persons.html",
-        {"request": request, "persons": persons, "settings": settings},
+        {"persons": persons, "settings": settings},
     )
 
 
@@ -227,8 +228,9 @@ async def settings_page(request: Request):
     storage_info = get_storage_usage()
 
     return templates.TemplateResponse(
+        request,
         "settings.html",
-        {"request": request, "settings": settings, "storage_info": storage_info},
+        {"settings": settings, "storage_info": storage_info},
     )
 
 
