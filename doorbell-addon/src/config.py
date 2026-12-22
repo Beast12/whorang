@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # HA push notifications
     ha_notify_services: list = []   # persisted only — no env var default
+    include_visitor_in_notifications: bool = (
+        os.getenv("INCLUDE_VISITOR_IN_NOTIFICATIONS", "false").lower() == "true"
+    )
 
     # Public image mirror
     public_image_path: Optional[str] = os.getenv("PUBLIC_IMAGE_PATH")
@@ -58,7 +61,7 @@ class Settings(BaseSettings):
     ha_access_token: Optional[str] = os.getenv("HA_ACCESS_TOKEN")
 
     # Application settings
-    app_version: ClassVar[str] = "1.0.182"
+    app_version: ClassVar[str] = "1.0.183"
     time_zone: Optional[str] = os.getenv("TZ")
     debug: bool = os.getenv("DEBUG", "true").lower() == "true"
 
@@ -129,6 +132,7 @@ class Settings(BaseSettings):
         "llmvision_max_tokens",
         "default_message",
         "ha_notify_services",
+        "include_visitor_in_notifications",
         "public_image_path",
         "trigger_entity",
         "auto_trigger_enabled",

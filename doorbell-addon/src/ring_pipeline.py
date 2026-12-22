@@ -30,6 +30,9 @@ _background_tasks: set = set()
 _RING_DEBOUNCE_SECS = 10.0
 _last_ring_time: float = 0.0
 
+# Max time notifications wait for face recognition when the visitor-name option is on.
+_VISITOR_NOTIFY_WAIT_SECS = 5.0
+
 
 def reserve_ring_slot() -> tuple[bool, float]:
     """Reserve the ring slot if enough time has passed since the last ring.
@@ -185,9 +188,28 @@ async def run_ring_pipeline(
         ai_message=resolved_message,
     )
 
+    # Optionally wait (bounded) for face recognition so notifications can name
+    # the recognised visitor. Off by default to keep notifications fast.
+    notify_message = resolved_message
+    if settings.include_visitor_in_notifications and settings.face_recognition_enabled:
+        done, _ = await asyncio.wait({face_task}, timeout=_VISITOR_NOTIFY_WAIT_SECS)
+        if face_task in done:
+            try:
+                early_faces = face_task.result()
+                if early_faces:
+                    known = [
+                        f for f in face_recognition_service.identify_faces(early_faces)
+                        if f.name and f.name != "Unknown"
+                    ]
+                    if known:
+                        best = max(known, key=lambda f: getattr(f, "score", 0.0))
+                        notify_message = f"{best.name}: {resolved_message}"
+            except Exception as e:
+                logger.warning("Face lookup for notification failed", error=str(e))
+
     # ── Step 5: Dispatch notifications (fire-and-forget) ───────────────────
-    # Notifications only depend on the capture and AI message, so they go out
-    # before face analysis, weather, crop saving, and HA sensor updates.
+    # Notifications only depend on the capture and AI message, so by default
+    # they go out before face analysis, weather, crop saving, and sensor updates.
     notify_coros = []
     if settings.ha_notify_services:
         ha_api = HomeAssistantAPI()
@@ -199,7 +221,7 @@ async def run_ring_pipeline(
             notify_coros.append(
                 ha_api.send_ha_notification(
                     service_name=svc,
-                    message=resolved_message,
+                    message=notify_message,
                     title=resolved_title,
                     image_filename=notify_image_filename,
                 )
@@ -208,7 +230,7 @@ async def run_ring_pipeline(
         notify_coros.append(
             notification_manager._send_webhook_notification({
                 "title": resolved_title,
-                "message": resolved_message,
+                "message": notify_message,
                 "event": "doorbell_ring",
                 "event_id": event.id,
                 "image_path": image_path,

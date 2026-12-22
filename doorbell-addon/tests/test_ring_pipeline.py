@@ -21,6 +21,7 @@ def _make_mocks(tmp_path, *, camera_ok=True, llm_enabled=True,
     mock_settings.default_message = "Someone is at the door"
     mock_settings.public_image_path = public_path
     mock_settings.ha_notify_services = notify_services or []
+    mock_settings.include_visitor_in_notifications = False
     mock_settings.notification_webhook = None
 
     mock_camera = MagicMock()
@@ -297,6 +298,65 @@ async def test_notifications_dispatched_before_slow_face_analysis(tmp_path, pipe
         if task is not None and not task.done():
             await task
         for p in patches: p.stop()
+
+
+@pytest.mark.asyncio
+async def test_notification_includes_recognised_visitor_when_enabled(tmp_path, pipeline_mod):
+    """Optional visitor-name setting prefixes notifications with known person."""
+    from src.face_recognition_service import IdentifiedFace
+
+    mocks = _make_mocks(tmp_path, llm_enabled=False,
+                        notify_services=["notify.mobile_app_phone", "notify.google_assistant_sdk"])
+    mock_settings, _camera, _db, mock_frs, _ha, _notify = mocks
+    mock_settings.face_recognition_enabled = True
+    mock_settings.include_visitor_in_notifications = True
+    mock_frs.is_ready.return_value = True
+    mock_frs.analyze_image.return_value = ["raw-face"]
+    mock_frs.identify_faces.return_value = [
+        IdentifiedFace(bbox=(0, 0, 10, 10), name="Unknown", score=0.0, det_score=0.5),
+        IdentifiedFace(bbox=(0, 0, 10, 10), name="Alice", score=0.91, det_score=0.9, person_id=1),
+        IdentifiedFace(bbox=(0, 0, 10, 10), name="Bob", score=0.75, det_score=0.9, person_id=2),
+    ]
+    mock_ha_api = MagicMock()
+    mock_ha_api.send_ha_notification = AsyncMock()
+    patches = _patch_pipeline(pipeline_mod, *mocks)
+    for p in patches: p.start()
+    try:
+        with patch.object(pipeline_mod, 'HomeAssistantAPI', return_value=mock_ha_api):
+            await pipeline_mod.run_ring_pipeline()
+            await asyncio.gather(*pipeline_mod._background_tasks)
+    finally:
+        for p in patches: p.stop()
+
+    messages = [c.kwargs["message"] for c in mock_ha_api.send_ha_notification.call_args_list]
+    assert messages == ["Alice: Someone is at the door", "Alice: Someone is at the door"]
+
+
+@pytest.mark.asyncio
+async def test_notification_omits_unknown_visitor_prefix(tmp_path, pipeline_mod):
+    from src.face_recognition_service import IdentifiedFace
+
+    mocks = _make_mocks(tmp_path, llm_enabled=False,
+                        notify_services=["notify.google_assistant_sdk"])
+    mock_settings, _camera, _db, mock_frs, _ha, _notify = mocks
+    mock_settings.face_recognition_enabled = True
+    mock_settings.include_visitor_in_notifications = True
+    mock_frs.is_ready.return_value = True
+    mock_frs.analyze_image.return_value = ["raw-face"]
+    mock_frs.identify_faces.return_value = [
+        IdentifiedFace(bbox=(0, 0, 10, 10), name="Unknown", score=0.0, det_score=0.5),
+    ]
+    mock_ha_api = MagicMock()
+    mock_ha_api.send_ha_notification = AsyncMock()
+    patches = _patch_pipeline(pipeline_mod, *mocks)
+    for p in patches: p.start()
+    try:
+        with patch.object(pipeline_mod, 'HomeAssistantAPI', return_value=mock_ha_api):
+            await pipeline_mod.run_ring_pipeline()
+            await asyncio.gather(*pipeline_mod._background_tasks)
+    finally:
+        for p in patches: p.stop()
+    assert mock_ha_api.send_ha_notification.call_args.kwargs["message"] == "Someone is at the door"
 
 
 @pytest.mark.asyncio

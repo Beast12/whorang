@@ -215,6 +215,7 @@ If no AI description is available, the **Default message** is saved as the event
 - Mobile app, Telegram, and HTML5 services receive the description, title, and snapshot image when **Public Image** is set.
 - TTS, Alexa Media, and Google services receive the message text only.
 - Other notify services receive the full title/message/image payload; Home Assistant ignores fields the service does not support.
+- **Include recognised visitor in message** (off by default) — when enabled with Face Recognition, notification messages (including Google broadcasts) are prefixed with the recognised person's name, e.g. `Alice: A delivery driver with a parcel`. Unknown visitors keep the normal message. Notifications may wait up to 5 seconds for face recognition when this option is on; leave it off to keep the fastest notification timing.
 - Click **Save**, then **Test Notification** to test your selected services. The test sends a real notification.
 
 **Webhook / Gotify**

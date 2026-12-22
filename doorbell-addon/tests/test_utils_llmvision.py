@@ -22,7 +22,6 @@ async def test_call_llmvision_returns_text_and_title(ha_api):
         text, title = await ha_api.call_llmvision(
             image_file="/config/www/img.jpg",
             provider="openai",
-            model="gpt-4o-mini",
             prompt="Describe",
             max_tokens=100,
         )
@@ -39,17 +38,16 @@ async def test_call_llmvision_request_body_shape(ha_api):
         await ha_api.call_llmvision(
             image_file="/config/www/img.jpg",
             provider="openai",
-            model="gpt-4o-mini",
             prompt="Describe",
             max_tokens=100,
         )
     path, body = mock_post.call_args[0]
-    assert path == "/services/llmvision/image_analyzer"
-    assert body["return_response"] is True
+    assert path == "/services/llmvision/image_analyzer?return_response=true"
     assert body["image_file"] == "/config/www/img.jpg"
     assert body["provider"] == "openai"
-    assert body["temperature"] == 0.2
-    assert "generate_title" not in body
+    assert body["message"] == "Describe"
+    assert body["max_tokens"] == 100
+    assert "model" not in body
 
 
 @pytest.mark.asyncio
@@ -60,7 +58,6 @@ async def test_call_llmvision_missing_title_falls_back_to_doorbell(ha_api):
         text, title = await ha_api.call_llmvision(
             image_file="/config/www/img.jpg",
             provider="openai",
-            model="gpt-4o-mini",
             prompt="Describe",
             max_tokens=100,
         )
@@ -75,8 +72,7 @@ async def test_call_llmvision_post_failure_returns_default(ha_api):
             text, title = await ha_api.call_llmvision(
                 image_file="/config/www/img.jpg",
                 provider="openai",
-                model="gpt-4o-mini",
-                prompt="Describe",
+                    prompt="Describe",
                 max_tokens=100,
             )
     assert text == "Someone is at the door"
@@ -94,8 +90,7 @@ async def test_call_llmvision_missing_response_text_falls_back_to_default(ha_api
             text, title = await ha_api.call_llmvision(
                 image_file="/config/www/img.jpg",
                 provider="openai",
-                model="gpt-4o-mini",
-                prompt="Describe",
+                    prompt="Describe",
                 max_tokens=100,
             )
     assert text == "Someone is at the door"

@@ -648,6 +648,7 @@ async function saveNotifications() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 ha_notify_services: selectedServices,
+                include_visitor_in_notifications: document.getElementById('include-visitor-notifications').checked,
                 notification_webhook: webhookUrl || null,
             }),
         });

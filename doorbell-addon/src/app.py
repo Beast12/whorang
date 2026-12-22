@@ -510,6 +510,7 @@ async def get_settings():
         "llmvision_max_tokens": settings.llmvision_max_tokens,
         "default_message": settings.default_message,
         "ha_notify_services": settings.ha_notify_services,
+        "include_visitor_in_notifications": settings.include_visitor_in_notifications,
         "public_image_path": settings.public_image_path,
         "suggested_public_image_path": settings.suggested_public_image_path,
         "trigger_entity": settings.trigger_entity,
@@ -567,6 +568,8 @@ async def update_settings(request: Request):
             settings.default_message = data["default_message"]
         if "ha_notify_services" in data:
             settings.ha_notify_services = list(data["ha_notify_services"])
+        if "include_visitor_in_notifications" in data:
+            settings.include_visitor_in_notifications = bool(data["include_visitor_in_notifications"])
         if "public_image_path" in data:
             settings.public_image_path = data["public_image_path"] or None
         if "trigger_entity" in data:

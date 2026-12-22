@@ -1,6 +1,6 @@
 # WhoRang — Doorbell History for Home Assistant
 
-[![Version](https://img.shields.io/badge/version-1.0.182-blue.svg)](https://github.com/Beast12/whorang/releases)
+[![Version](https://img.shields.io/badge/version-1.0.183-blue.svg)](https://github.com/Beast12/whorang/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/license/mit)
 [![Home Assistant App](https://img.shields.io/badge/Home%20Assistant-App-blue.svg)](https://www.home-assistant.io/)
 [![Build](https://github.com/Beast12/whorang/actions/workflows/build.yml/badge.svg)](https://github.com/Beast12/whorang/actions/workflows/build.yml)
@@ -81,6 +81,7 @@ In **Settings → Notifications**, tick the Home Assistant `notify.*` services t
 
 - Phone/Telegram/HTML5 notifications include the snapshot when **Public Image** is configured.
 - TTS/Alexa/Google services receive the message text only.
+- Enable **Include recognised visitor in message** to prefix notifications (including Google broadcasts) with the detected person's name when face recognition is enabled; unknown visitors keep the normal message.
 - Gotify URLs (containing `/message`) are detected automatically; other URLs receive a generic JSON POST.
 
 ### AI description

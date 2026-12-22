@@ -314,6 +314,19 @@
                     <i class="bi bi-arrow-clockwise"></i> Refresh
                 </button>
 
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="include-visitor-notifications"
+                        {% if settings.include_visitor_in_notifications %}checked{% endif %}>
+                    <label class="form-check-label" for="include-visitor-notifications">
+                        Include recognised visitor in message
+                    </label>
+                    <div class="form-text">
+                        Prefixes notification messages (including Google broadcasts) with the detected person's name
+                        when Face Recognition is enabled. Notifications may wait briefly (up to 5 seconds) for face
+                        recognition; unknown visitors keep the normal message.
+                    </div>
+                </div>
+
                 <div class="wr-section-label mt-2">Webhook / Gotify</div>
                 <div class="mb-3">
                     <label for="webhook-url" class="form-label">Webhook URL</label>
