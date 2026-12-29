@@ -177,7 +177,7 @@ All daily settings are in the web panel under **Settings**. Saved values are sto
 - **Must be under `/config/www`** (or a subfolder). Recommended: `/config/www/whorang`, which is served at `/local/whorang/<filename>`.
 - Required for **AI descriptions** and **images in push notifications**.
 - If you enable AI Description or Notifications while this is empty, WhoRang automatically fills in `/config/www/whorang`. You can change it or click **Use recommended path**.
-- Retention cleanup deletes event images and face crops, but **does not delete copies** in this public folder. Clear old files there if disk usage matters.
+- Retention cleanup deletes event images, face crops, and the matching snapshot copies in this public folder (by filename). Copies left in a previously configured folder are not cleaned up.
 
 ### Doorbell Trigger
 

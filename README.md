@@ -1,6 +1,6 @@
 # WhoRang — Doorbell History for Home Assistant
 
-[![Version](https://img.shields.io/badge/version-1.0.183-blue.svg)](https://github.com/Beast12/whorang/releases)
+[![Version](https://img.shields.io/badge/version-1.0.184-blue.svg)](https://github.com/Beast12/whorang/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/license/mit)
 [![Home Assistant App](https://img.shields.io/badge/Home%20Assistant-App-blue.svg)](https://www.home-assistant.io/)
 [![Build](https://github.com/Beast12/whorang/actions/workflows/build.yml/badge.svg)](https://github.com/Beast12/whorang/actions/workflows/build.yml)

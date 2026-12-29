@@ -579,6 +579,14 @@ class DatabaseManager:
                 (cutoff_date.isoformat(),),
             )
             image_paths = [row[0] for row in cursor.fetchall()]
+            public_paths = []
+            if settings.public_image_path:
+                for image_path in image_paths:
+                    candidate = os.path.join(
+                        settings.public_image_path, os.path.basename(image_path)
+                    )
+                    if os.path.isfile(candidate):
+                        public_paths.append(candidate)
             crop_paths = [
                 row[0] for row in conn.execute(
                     "SELECT fc.image_path FROM face_crops fc "
@@ -594,7 +602,7 @@ class DatabaseManager:
             ).rowcount
             conn.commit()
 
-        _delete_image_files(image_paths + crop_paths)
+        _delete_image_files(image_paths + crop_paths + public_paths)
         return deleted_count
 
     def delete_events(self, event_ids: List[int]) -> int:

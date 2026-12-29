@@ -459,6 +459,35 @@ def test_cleanup_old_events_removes_crops_and_files(tmp_path):
     assert count == 0
 
 
+def test_cleanup_old_events_removes_public_copy(tmp_path):
+    import src.database as db_mod
+    from datetime import datetime, timedelta, timezone
+
+    mgr = make_db(tmp_path)
+    public_dir = tmp_path / "www"
+    public_dir.mkdir()
+    img = tmp_path / "old.jpg"
+    public_copy = public_dir / "old.jpg"
+    new_img = tmp_path / "new.jpg"
+    for f in (img, public_copy, new_img):
+        f.write_bytes(b"img")
+    old_event = mgr.add_doorbell_event(image_path=str(img))
+    mgr.add_doorbell_event(image_path=str(new_img))
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    with sqlite3.connect(mgr.db_path) as conn:
+        conn.execute(
+            "UPDATE doorbell_events SET timestamp = ? WHERE id = ?",
+            (old_ts, old_event.id),
+        )
+        conn.commit()
+
+    with patch.object(db_mod.settings, "public_image_path", str(public_dir)):
+        assert mgr.cleanup_old_events() == 1
+    assert not img.exists()
+    assert not public_copy.exists()
+    assert new_img.exists()
+
+
 def test_face_crop_stores_and_returns_embedding(tmp_path):
     mgr = make_db(tmp_path)
     event = mgr.add_doorbell_event(image_path="/img/test.jpg")
